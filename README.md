@@ -12,13 +12,14 @@ Com elas, um agente conduz o ciclo de desenvolvimento junto com a gestão do pro
 
 Este README é o índice do repositório. Cada skill tem uma linha, com o que ela faz, o status e a issue no GoEkin.
 
-**Status:** `publicada` (pronta para instalar), `em desenvolvimento` (escrita e em teste), `planejada` (ainda é ideia no épico). Hoje todas as 20 skills estão em desenvolvimento, em teste.
+**Status:** `publicada` (pronta para instalar), `em desenvolvimento` (escrita e em teste), `planejada` (ainda é ideia no épico). Hoje as skills publicadas neste repositório estão em desenvolvimento, em teste.
 
 ### Base
 
 | Skill | O que faz | Status | Issue |
 |---|---|---|---|
 | [goekin-workflow](skills/goekin-workflow/SKILL.md) | Fluxo padrão que todo agente segue em qualquer repositório: quem move cada status, quando comentar, como nomear branch e PR e o que fazer com trabalho novo. As outras skills se apoiam nela. | em desenvolvimento | [GOE-343](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-343) |
+| [goekin-guardrails](skills/goekin-guardrails/SKILL.md) | Antes do merge, checa segredo no código, proposta sem teste e mudança grande sem revisão, explica o bloqueio em linguagem simples e só recomenda — nunca faz o merge. | em desenvolvimento | [GOE-427](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-427) |
 
 ### Entrada
 
