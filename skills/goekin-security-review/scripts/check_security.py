@@ -47,7 +47,7 @@ PATTERN_DISCLAIMER = "A busca é por padrões e não garante que o projeto estej
 # GUARD.FinalAction, para valer com o módulo e com o fallback.
 FINAL_ACTIONS = {
     "secret": ("ROTATE_KEY", False, True),
-    "critical": ("ASK_OK_CREATE_BACKLOG_ISSUE", False, False),
+    "critical": ("FIX", False, True),
     "waiting": ("REVIEW_AND_GO", True, False),
     "findings": ("ASK_OK_CREATE_BACKLOG_ISSUE", False, False),
     "clean": ("WAIT", False, False),
@@ -191,6 +191,11 @@ ENABLE_RLS_RE = re.compile(
     r'(?:[\w"]+\.)?(?P<name>[\w"]+)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY'
 )
 TEMP_TABLE_RE = re.compile(r"(?i)CREATE\s+TEMP(?:ORARY)?\s+TABLE\b")
+DISABLE_RLS_RE = re.compile(
+    r"(?i)ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?"
+    r'(?:[\w"]+\.)?(?P<name>[\w"]+)\s+DISABLE\s+ROW\s+LEVEL\s+SECURITY'
+)
+DROP_TABLE_RE = re.compile(r'(?i)DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:[\w"]+\.)?(?P<name>[\w"]+)')
 
 SERVICE_ROLE_RE = re.compile(r"(?i)service[_-]?role")
 CLIENT_DIR_HINTS = {"components", "pages", "screens", "client", "public", "hooks", "ui"}
@@ -419,26 +424,42 @@ def is_sql_file(path: Path) -> bool:
 
 
 def scan_missing_rls(files: list[Path], found: Findings) -> None:
-    """CREATE TABLE sem ENABLE ROW LEVEL SECURITY em nenhuma migration do recorte."""
-    texts = [(path, read_text(path)) for path in files if is_sql_file(path)]
-    enabled = {
-        bare_table_name(m.group("name"))
-        for _path, text in texts if text
-        for m in ENABLE_RLS_RE.finditer(text)
-    }
+    """Tabela sem RLS pela ordem das migrations (nome do arquivo, depois a posição no arquivo).
+
+    CREATE TABLE deixa a tabela desprotegida; ENABLE protege; uma migration
+    posterior com DISABLE, ou que apaga (DROP) e recria a tabela sem RLS, deixa
+    de novo desprotegida. O que fica desprotegido no fim vira achado, na linha
+    do CREATE ou do DISABLE que deixou a tabela assim.
+    """
+    texts = sorted(((path, read_text(path)) for path in files if is_sql_file(path)), key=lambda e: str(e[0]))
+    state: dict[str, tuple[Path, str, int, str] | None] = {}
     for path, text in texts:
         if not text:
             continue
+        events: list[tuple[int, str, str]] = []
         for match in CREATE_TABLE_RE.finditer(text):
-            if TEMP_TABLE_RE.match(text[match.start(): match.end()]):
+            if not TEMP_TABLE_RE.match(text[match.start(): match.end()]):
+                events.append((match.start(), "create", bare_table_name(match.group("name"))))
+        for kind, pattern in (("enable", ENABLE_RLS_RE), ("disable", DISABLE_RLS_RE), ("drop", DROP_TABLE_RE)):
+            for match in pattern.finditer(text):
+                events.append((match.start(), kind, bare_table_name(match.group("name"))))
+        for start, kind, name in sorted(events):
+            if not name:
                 continue
-            name = bare_table_name(match.group("name"))
-            if not name or name in enabled:
-                continue
-            found.add(kind="rls", severity="critica", title="Vulnerabilidade crítica: tabela criada sem habilitar RLS",
-                      label="tabela criada sem habilitar RLS", path=path, line=line_of(text, match.start()),
-                      fix="Habilite RLS nessa tabela (ALTER TABLE ... ENABLE ROW LEVEL SECURITY) e defina as políticas.",
-                      effort="vulnerabilidade_critica")
+            if kind == "enable" or kind == "drop":
+                state[name] = None
+            elif kind == "create":
+                state[name] = (path, text, start, "tabela criada sem habilitar RLS")
+            elif kind == "disable" and name in state:
+                state[name] = (path, text, start, "RLS desligado numa migration posterior")
+    for name, where in state.items():
+        if where is None:
+            continue
+        path, text, start, label = where
+        found.add(kind="rls", severity="critica", title=f"Vulnerabilidade crítica: {label}",
+                  label=label, path=path, line=line_of(text, start),
+                  fix="Habilite RLS nessa tabela (ALTER TABLE ... ENABLE ROW LEVEL SECURITY) e defina as políticas.",
+                  effort="vulnerabilidade_critica")
 
 
 def is_client_file(path: Path) -> bool:

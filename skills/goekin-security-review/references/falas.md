@@ -22,11 +22,11 @@ Este parecer é uma indicação, não um selo: 0 críticos, 1 alto, 0 médios, 0
 
 Revise e dê o GO, se estiver de acordo.
 
-## Vulnerabilidade crítica (critical → ask_ok_create_backlog_issue)
+## Vulnerabilidade crítica (critical → fix)
 
 Este parecer é uma indicação, não um selo: 1 crítico, 0 altos, 0 médios, 0 baixos. A busca é por padrões e não garante que o projeto esteja livre de vulnerabilidades; dependências e serviços: não verificado ao vivo. Há uma vulnerabilidade crítica (uso de eval) em src/calc.py, linha 1, com correção sugerida.
 
-Me dê o ok para criar a issue em Backlog, sem período de trabalho, se concordar.
+Peça para corrigir o que foi apontado e repetir a verificação.
 
 ## Achado que parece segredo (secret → rotate_key)
 

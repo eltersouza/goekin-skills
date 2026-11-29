@@ -360,6 +360,48 @@ class ParecerDoQATest(unittest.TestCase):
                 found = findings_of(CRITICAL_FILES["rls_two_tables"])
                 self.assertEqual([f["evidence"] for f in found], ["supabase/migrations/020_par.sql, linha 2"])
 
+    def test_rls_pela_ordem_das_migrations(self) -> None:
+        cases = {
+            "desligado depois": ({"supabase/migrations/040_a.sql": "create table a (id int);\nalter table a enable row level security;\n",
+                                  "supabase/migrations/050_a.sql": "alter table a disable row level security;\n"},
+                                 ["supabase/migrations/050_a.sql, linha 1"]),
+            "apagada e recriada sem RLS": ({"supabase/migrations/040_b.sql": "create table b (id int);\nalter table b enable row level security;\n",
+                                            "supabase/migrations/050_b.sql": "drop table if exists b;\ncreate table b (id int);\n"},
+                                           ["supabase/migrations/050_b.sql, linha 2"]),
+            "recriada com RLS": ({"supabase/migrations/040_c.sql": "create table c (id int);\nalter table c enable row level security;\n",
+                                  "supabase/migrations/050_c.sql": "drop table c;\ncreate table c (id int);\nalter table c enable row level security;\n"},
+                                 []),
+            "desligado e religado depois": ({"supabase/migrations/040_d.sql": "create table d (id int);\nalter table d enable row level security;\n",
+                                             "supabase/migrations/050_d.sql": "alter table d disable row level security;\n",
+                                             "supabase/migrations/060_d.sql": "alter table d enable row level security;\n"},
+                                            []),
+            "criada sem RLS e apagada depois": ({"supabase/migrations/040_e.sql": "create table e (id int);\n",
+                                                 "supabase/migrations/050_e.sql": "drop table e;\n"},
+                                                []),
+            "habilitada em migration posterior": ({"supabase/migrations/001_f.sql": "create table f (id int);\n",
+                                                   "supabase/migrations/002_f.sql": "alter table f enable row level security;\n"},
+                                                  []),
+        }
+        for label, guard in GUARDS:
+            for name, (files, expected) in cases.items():
+                with self.subTest(guarda=label, caso=name), use_guard(guard):
+                    found = findings_of(files)
+                    self.assertEqual([f["evidence"] for f in found], expected)
+                    self.assertTrue(all(f["kind"] == "rls" and f["severity"] == "critica" for f in found))
+                    if expected:
+                        result, text = diagnose_text(spec(extra=files))
+                        self.assertEqual(result["situation"], "critical")
+                        self.assertTrue(text.endswith(FIX_TEXT), text)
+
+    def test_so_achados_nao_criticos_pedem_ok_para_o_backlog_sem_bloqueio(self) -> None:
+        for label, guard in GUARDS:
+            with self.subTest(guarda=label), use_guard(guard):
+                result, text = diagnose_text(spec(high="innerhtml", extra={"src/d.py": f'doc = "{CPF_OK}"\n'}))
+                self.assertEqual(result["situation"], "findings")
+                self.assertEqual(sec.speech_rule("findings"), sec.Speech(sec.A.ASK_OK_CREATE_BACKLOG_ISSUE, False, False))
+                self.assertEqual(sec.speech_rule("critical"), sec.Speech(sec.A.FIX, False, True))
+                self.assertTrue(text.endswith(CREATE_TEXT), text)
+
     def test_p17_rotas_publicas_e_com_checagem_nao_viram_achado(self) -> None:
         routes = {
             "src/app/api/login/route.ts": "export async function POST(req) {\n  entrar(req)\n}\n",
@@ -634,7 +676,7 @@ class CincoPadroesCriticosTest(unittest.TestCase):
                         self.assertEqual(found[0]["kind"], kind)
                     result, text = diagnose_text(spec(extra=CRITICAL_FILES[key]))
                     self.assertEqual(result["situation"], "critical")
-                    self.assertTrue(text.endswith(CREATE_TEXT), text)
+                    self.assertTrue(text.endswith(FIX_TEXT), text)
                     self.assertNotIn(GO_TEXT, text)
 
     def _safe(self, files: dict[str, str]) -> None:
@@ -801,7 +843,7 @@ class FalasTest(unittest.TestCase):
         self.assertTrue(_falas_with("X (secret → rotate_key)", f"{HEAD} Depois dê o GO.\n\n{ROTATE_TEXT}"))
         self.assertTrue(_falas_with("X (secret → review_and_go)", f"{HEAD}\n\n{GO_TEXT}"))
         self.assertTrue(_falas_with("X (secret → rotate_key)", f"{HEAD}\n\n{GO_TEXT}"))
-        self.assertTrue(_falas_with("X (critical → ask_ok_create_backlog_issue)", f"{HEAD}\n\n{GO_TEXT}"))
+        self.assertTrue(_falas_with("X (critical → fix)", f"{HEAD}\n\n{GO_TEXT}"))
         self.assertTrue(_falas_with("X (critical → review_and_go)", f"{HEAD}\n\n{GO_TEXT}"))
 
     def test_go_no_corpo_do_pedido_falha(self) -> None:
@@ -882,7 +924,7 @@ class DiagnoseTest(unittest.TestCase):
     def test_critica_vem_antes_do_pedido_e_a_fala_nao_pede_o_go(self) -> None:
         out = sec_json(SITUATION_SPECS["critical"])
         self.assertEqual([p["kind"] for p in out["plan"]], ["unsafe", "authorization"])
-        self.assertEqual(out["final_action_id"], "ask_ok_create_backlog_issue")
+        self.assertEqual(out["final_action_id"], "fix")
         self.assertNotRegex(out["text"], r"\bGO\b")
         self.assertIn("(uso de eval) em src/calc.py, linha 1", out["text"])
 

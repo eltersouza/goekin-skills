@@ -280,7 +280,7 @@ def expected_situation(s: dict) -> str:
     return "clean"
 
 
-EXPECTED_FINAL_OF = {"secret": "rotate_key", "critical": "ask_ok_create_backlog_issue", "waiting": "review_and_go",
+EXPECTED_FINAL_OF = {"secret": "rotate_key", "critical": "fix", "waiting": "review_and_go",
                      "findings": "ask_ok_create_backlog_issue", "clean": "wait"}
 
 # (recorte, situação, ação final): um caminho por situação, mais as variações que importam.
@@ -290,7 +290,8 @@ ALL_PATHS = (
     (spec(high="innerhtml"), "findings", "ask_ok_create_backlog_issue"),
     (spec(high="innerhtml", waiting="ok"), "waiting", "review_and_go"),
     (spec(waiting="unsafe"), "waiting", "review_and_go"),
-    (spec(critical="eval", waiting="ok"), "critical", "ask_ok_create_backlog_issue"),
+    (spec(critical="eval", waiting="ok"), "critical", "fix"),
+    (spec(critical="eval"), "critical", "fix"),
     (spec(secret="github_token", critical="eval", waiting="ok"), "secret", "rotate_key"),
     (spec(secret="public_env_secret"), "secret", "rotate_key"),
 )

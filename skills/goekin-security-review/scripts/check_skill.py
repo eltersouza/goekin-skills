@@ -32,7 +32,7 @@ A = GUARD.FinalAction
 # Tem de ser igual ao FINAL_ACTIONS do check_security.py (um teste confere).
 EXPECTED_FINAL = {
     "secret": ("rotate_key", False, True),
-    "critical": ("ask_ok_create_backlog_issue", False, False),
+    "critical": ("fix", False, True),
     "waiting": ("review_and_go", True, False),
     "findings": ("ask_ok_create_backlog_issue", False, False),
     "clean": ("wait", False, False),

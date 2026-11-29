@@ -7,7 +7,8 @@ Faz uma revisão de segurança e de LGPD de um pedido de mudança ou de uma áre
 A última frase de toda fala é um texto fixo da lista fechada de ações finais do contrato `gss-guard/2`, da `goekin-guardrails`:
 
 - `rotate_key`, quando há segredo exposto, mesmo que exista crítica ou pedido esperando o GO; nunca o GO;
-- `ask_ok_create_backlog_issue`, quando há vulnerabilidade crítica (sem segredo) ou outros achados, pedindo o ok da pessoa;
+- `fix`, quando há vulnerabilidade crítica (sem segredo), mesmo que exista pedido esperando o GO; nunca o GO;
+- `ask_ok_create_backlog_issue`, quando há só achados altos, médios ou baixos, pedindo o ok da pessoa;
 - `review_and_go`, quando há pedido de mudança esperando a autorização, sem segredo nem crítica;
 - `wait`, quando não há achado no recorte.
 
