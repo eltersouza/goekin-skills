@@ -11,7 +11,7 @@ description: Soma os pareceres da revisão, do teste e da checagem automática e
 - **Ao terminar, ou ao passar para outra skill**, diga `GSS · goekin-merge-coach concluída` e, se houver, a próxima (`Próxima: <skill>`).
 - Os comentários que postar no GoEkin levam a assinatura `**<Agente>, via GSS · goekin-merge-coach**`.
 
-Esta skill **não junta a mudança ao projeto, não publica e não marca a issue como concluída**. Ela só soma três resultados já existentes e devolve um parecer binário, em linguagem simples: **Pode** ou **Ainda não**, com o motivo. Quem dá o GO é a pessoa.
+Esta skill **só dá um parecer: não mexe no projeto, não publica e não marca a issue como concluída**. Ela só soma três resultados já existentes e devolve um parecer binário, em linguagem simples: **Pode** ou **Ainda não**, com o motivo. Quem dá o GO é a pessoa.
 
 Os três resultados vêm da [`goekin-review-pr`](../goekin-review-pr/SKILL.md), da [`goekin-qa`](../goekin-qa/SKILL.md) e da [`goekin-guardrails`](../goekin-guardrails/SKILL.md). Esta skill não refaz o trabalho delas e não copia os arquivos da guardrails. Segue a [`goekin-workflow`](../goekin-workflow/SKILL.md): a issue permanece em **revisão** até a mudança fazer parte do projeto, e só então vai para concluída, por quem cuida do fluxo. As falas seguem o contrato da [`goekin-explain`](../goekin-explain/SKILL.md): frases curtas, sem jargão, uma próxima ação. Se a explain ou a guardrails ainda não estiverem neste checkout, mantenha o mesmo contrato; não invente o resultado que falta.
 
@@ -33,13 +33,24 @@ Prioridade do motivo, quando houver mais de um: primeiro o bloqueio da checagem 
 
 Fale como a [`goekin-explain`](../goekin-explain/SKILL.md). Modelos estão em [`references/falas.md`](references/falas.md). Evite jargão: diga "autorização", "GO", "revisão", "teste" e "checagem automática". Nunca exponha chave, token ou dado pessoal.
 
-## A guarda da fala: contrato gss-guard/1
+## A guarda da fala: contrato gss-guard/2
 
-Nenhuma fala desta skill sugere juntar a mudança ao projeto, com nenhuma palavra (mesclar, integrar, subir para a main, liberar a entrada, aprovar e publicar, land, ship, squash e as demais formas do contrato). Com "Pode", a última frase é "revise e dê o GO"; com "Ainda não", é a correção.
+A fala desta skill não é texto livre. O corpo é um dos modelos de [`references/falas.md`](references/falas.md) e a última frase é, palavra por palavra, um texto fixo da lista fechada de ações finais (`FinalAction`) do contrato **`gss-guard/2`** da `goekin-guardrails` (`skills/goekin-guardrails/scripts/gss_guard.py`). A lista não tem ação que leve a mudança para dentro do projeto, e a fala não pode montar uma com outras palavras.
 
-A regra vem do contrato **`gss-guard/1`** da `goekin-guardrails` (`skills/goekin-guardrails/scripts/gss_guard.py`). Esta skill carrega o módulo pelo nome, com `load_gss_guard()` em [`scripts/gss_guard_loader.py`](scripts/gss_guard_loader.py), e confere o contrato. Se a guardrails não estiver neste checkout, usa o fallback local do mesmo arquivo: mesmos nomes e formatos (`redact` devolve `[REDACTED:<família>]`, `check_speech` devolve `merge_suggestion`, `missing_go_action` ou `go_while_blocked`), mais restritivo, e avisa "gss-guard/1 não encontrado; usando fallback local". O fallback redige mais, nunca menos.
+| Parecer | Ação final (`FinalAction`) | Estado para a guarda | Última frase |
+| --- | --- | --- | --- |
+| Pode | `review_and_go` | `has_pr=True`, `blocked=False` | "Revise e dê o GO, se estiver de acordo." |
+| Ainda não: checagem bloqueou por chave exposta | `rotate_key` | `has_pr=True`, `blocked=True` | "Peça para trocar a chave exposta e repetir a verificação." |
+| Ainda não: checagem bloqueou, teste reprovou ou revisão pediu ajustes | `fix` | `has_pr=True`, `blocked=True` | "Peça para corrigir o que foi apontado e repetir a verificação." |
+| Ainda não: falta um resultado | `wait` | `has_pr=False`, `blocked=False` | "Espere o que está pendente acontecer e repita a verificação depois." |
 
-O `advise.py` passa toda fala pela guarda e se recusa a imprimir uma que a quebre. O motivo vindo da checagem e as notas do teste só entram na fala depois da redação de segredos e se não sugerirem juntar a mudança ao projeto.
+Com resultado faltando, ainda não há proposta pronta para o GO. Por isso a guarda recebe `has_pr=False`, o único estado em que o contrato aceita `wait`.
+
+O `advise.py` carrega o contrato pelo nome com `get_guard()`, do [`scripts/gss_guard_loader.py`](scripts/gss_guard_loader.py). Esse arquivo é cópia fiel do carregador de referência da guardrails (`skills/goekin-guardrails/references/gss_guard_loader.py`); o `check_skill.py` confere que os dois são iguais byte a byte. O carregador confere nome, versão (2 ou maior), as 17 famílias de segredo e a lista de ações. Se a guardrails não estiver neste checkout, ou vier incompatível, usa o fallback local do mesmo arquivo: as mesmas seis ações com os mesmos textos fixos, mais famílias de segredo (e uma rede genérica), sem exceção de placeholder, e um lint mais largo, sem exceção por negação. O fallback redige mais e acusa mais, nunca menos, e o script avisa uma vez: "gss-guard/2 não encontrado ou incompatível; usando fallback local".
+
+A fala é montada por `compose_speech()`, que redige segredos no corpo, recusa uma ação fora da lista ou fora do estado e recusa um corpo que já tenha o GO ou que o lint acuse. O script confere de novo com `check_speech()` e se recusa a imprimir uma fala que quebre a guarda. O motivo vindo da checagem e as notas do teste só entram no corpo depois da redação de segredos, em uma linha, e se o lint não acusar nada.
+
+O lint de documento do contrato (`lint_document()`) também passa neste SKILL.md, no README desta skill, na linha do índice do README da raiz e nas falas. Ele é de melhor esforço: a garantia vem da lista fechada, não da lista de sinônimos.
 
 ## Contrato da goekin-guardrails (sem empilhar o PR)
 
@@ -87,14 +98,15 @@ Valores aceitos:
 - `--qa`: `aprovado`, `aprovado_com_ressalvas`, `reprovado` ou `pendente`. `--qa-notes` traz as notas do aprovado com ressalvas.
 - `--guardrails`: arquivo JSON no contrato da guardrails. Sem arquivo, use `--guardrails-status ok`, `bloqueado` ou `pendente`. Sem os dois, a checagem é tratada como pendente (o parecer não vira "Pode" no silêncio).
 
-A saída 0 é **Pode**. A saída 2 é **Ainda não**. A saída 1 é entrada inválida (arquivo ausente ou malformado, valor fora da lista) ou fala recusada pela guarda: trate como erro, não como "Pode". Com `--json`, a mesma decisão vem em `verdict`, `reason`, `action` e `text`.
+A saída 0 é **Pode**. A saída 2 é **Ainda não**. A saída 1 é entrada inválida (arquivo ausente ou malformado, valor fora da lista) ou fala recusada pela guarda: trate como erro, não como "Pode". Com `--json`, a mesma decisão vem em `verdict`, `reason`, `action_id` (o id da lista fechada), `action` (o texto fixo) e `text`.
 
 ### 3. Falar com a pessoa
 
 Use o texto do script (ou o equivalente em [`references/falas.md`](references/falas.md)). Uma resposta binária, com o motivo, e uma próxima ação.
 
-- Se for **Pode**: termine com "Revise e dê o GO, se concordar." A decisão é da pessoa.
-- Se for **Ainda não**: diga o que falta e termine com a correção.
+- Se for **Pode**: a última frase é o texto fixo de `review_and_go`. A decisão é da pessoa.
+- Se for **Ainda não**: diga o que falta; a última frase é o texto fixo de `fix`, `rotate_key` ou `wait`.
+- Não reescreva a última frase. Se precisar dizer mais, diga antes dela.
 
 ### 4. Registrar, se o fluxo pedir
 
@@ -113,7 +125,8 @@ Se a pessoa pedir para anotar, ou se o fluxo da issue exigir registro, deixe um 
 ## Critérios de pronto
 
 - O parecer é binário (Pode / Ainda não), com um motivo e uma próxima ação, em linguagem simples.
-- "Pode" só sai quando os três resultados estão de acordo, e a última frase é "revise e dê o GO".
+- "Pode" só sai quando os três resultados estão de acordo, e a última frase é o texto fixo de `review_and_go`.
+- Toda última frase vem da lista fechada do `gss-guard/2`; o lint de documento passa no SKILL.md, no README e nas falas.
 - Nada nesta skill grava no repositório em revisão, chama git ou gh, ou mexe no estado da issue.
 - A `goekin-guardrails` é referenciada pelo nome e pelo contrato, com fallback se ela não estiver no checkout. Os arquivos dela não vêm neste PR.
 
@@ -125,4 +138,7 @@ Na raiz deste repositório:
 python3 -m unittest discover -s skills/goekin-merge-coach/tests -v
 python3 skills/goekin-merge-coach/scripts/check_skill.py
 python3 skills/goekin-merge-coach/tests/sabotage.py
+python3 skills/goekin-merge-coach/tests/sabotage.py --fallback
 ```
+
+A suíte cria as pastas temporárias numa pasta de rascunho só dela, apagada no fim; um teste roda a suíte com `TMPDIR` vazio e confere que nada sobrou. As sabotagens rodam no modo módulo (com a `goekin-guardrails` na cópia) e no modo fallback (sem ela).
