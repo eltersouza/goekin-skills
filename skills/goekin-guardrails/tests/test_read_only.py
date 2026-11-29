@@ -23,6 +23,8 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 ALLOWED_GIT = {"diff", "rev-parse", "merge-base"}
 FORBIDDEN_SUBPROCESS = {"Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
 FORBIDDEN_OS = {"system", "popen", "remove", "unlink", "rename", "replace", "rmdir", "removedirs", "makedirs", "mkdir"}
+ALLOWED_IMPORTS = {"__future__", "argparse", "json", "re", "subprocess", "sys", "dataclasses", "pathlib", "gss_guard"}
+FORBIDDEN_NAMES = {"__import__", "importlib", "exec", "eval", "compile", "getattr", "globals", "open_new", "urllib", "socket", "http"}
 FORBIDDEN_METHODS = {"write_text", "write_bytes", "unlink", "rename", "touch", "mkdir", "rmdir", "symlink_to"}
 
 
@@ -30,8 +32,15 @@ def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
 
 
+_SCRATCH = tempfile.TemporaryDirectory(prefix="gss-ro-")
+
+
+def tearDownModule() -> None:
+    _SCRATCH.cleanup()
+
+
 def _repo() -> Path:
-    repo = Path(tempfile.mkdtemp(prefix="gss-ro-"))
+    repo = Path(tempfile.mkdtemp(prefix="repo-", dir=_SCRATCH.name))
     _git(repo, "init", "-b", "main")
     _git(repo, "config", "user.name", "RO Test")
     _git(repo, "config", "user.email", "ro@test.invalid")
@@ -49,7 +58,7 @@ class ReadOnlyProcessTests(unittest.TestCase):
     def test_real_process_only_calls_read_only_git(self) -> None:
         real_git = shutil.which("git")
         self.assertIsNotNone(real_git)
-        shim = Path(tempfile.mkdtemp(prefix="gss-shim-"))
+        shim = Path(tempfile.mkdtemp(prefix="shim-", dir=_SCRATCH.name))
         log = shim / "calls.log"
         (shim / "git").write_text(
             f'#!/bin/sh\nprintf "git %s\\n" "$*" >> "{log}"\nexec "{real_git}" "$@"\n', encoding="utf-8"
@@ -120,6 +129,24 @@ class ReadOnlySourceTests(unittest.TestCase):
                     modes += [k.value.value for k in call.keywords if k.arg == "mode" and isinstance(k.value, ast.Constant)]
                     for mode in modes:
                         self.assertFalse(set(str(mode)) & set("wax+"), f"open com modo de escrita: {mode}")
+
+    def test_check_pr_imports_only_allowlisted_modules(self) -> None:
+        """Rede (urllib, http, socket) e sistema de arquivos (os, shutil) não entram nem por import."""
+        tree = ast.parse((SCRIPTS / "check_pr.py").read_text(encoding="utf-8"))
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported |= {alias.name.split(".")[0] for alias in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                imported.add((node.module or "").split(".")[0])
+        self.assertLessEqual(imported, ALLOWED_IMPORTS, imported - ALLOWED_IMPORTS)
+
+    def test_check_pr_has_no_dynamic_import_or_eval(self) -> None:
+        tree = ast.parse((SCRIPTS / "check_pr.py").read_text(encoding="utf-8"))
+        names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        attrs = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+        self.assertFalse(names & FORBIDDEN_NAMES, names & FORBIDDEN_NAMES)
+        self.assertFalse(attrs & (FORBIDDEN_OS | {"urlopen", "Request", "connect", "request"}), attrs & FORBIDDEN_OS)
 
     def test_guard_module_runs_nothing(self) -> None:
         tree = ast.parse((SCRIPTS / "gss_guard.py").read_text(encoding="utf-8"))

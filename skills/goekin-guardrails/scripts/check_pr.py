@@ -44,6 +44,7 @@ class Report:
     passed: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    blocking: list[str] = field(default_factory=list)  # checagens que bloquearam, na ordem
 
     def to_dict(self) -> dict:
         return {
@@ -201,13 +202,15 @@ def check_secrets(files: list[DiffFile]) -> list[Finding]:
             if not hits:
                 continue
             label = hits[0].label
+            low = all(hit.confidence == gss_guard.CONFIDENCE_LOW for hit in hits)
             findings.append(
                 Finding(
                     check="secrets",
                     why=(
-                        f"A mudança traz um valor que parece {label} no arquivo {item.path}"
+                        f"A mudança traz um valor que parece {label} no arquivo `{item.path}`"
                         + (f", na linha {line_no}" if line_no else "")
                         + ". Se isso for adiante, essa chave pode vazar."
+                        + (" A linha tem cara de exemplo, mas o valor tem formato de chave de verdade." if low else "")
                     ),
                     how="Peça para tirar esse valor do arquivo, guardar fora do código, e trocar a chave se ela já tiver sido compartilhada.",
                     path=item.path,
@@ -292,6 +295,7 @@ def run_checks(files: list[DiffFile], config: dict, reviews: int) -> Report:
             report.findings.extend(found)
             if secrets_cfg.get("severity", "block") == "block":
                 report.blocked = True
+                report.blocking.append(found[0].check)
         else:
             report.passed.append("secrets")
 
@@ -304,6 +308,7 @@ def run_checks(files: list[DiffFile], config: dict, reviews: int) -> Report:
             report.findings.extend(found)
             if tests_cfg.get("severity", "block") == "block":
                 report.blocked = True
+                report.blocking.append(found[0].check)
         else:
             report.passed.append("tests")
 
@@ -316,6 +321,7 @@ def run_checks(files: list[DiffFile], config: dict, reviews: int) -> Report:
             report.findings.extend(found)
             if large_cfg.get("severity", "block") == "block":
                 report.blocked = True
+                report.blocking.append(found[0].check)
         else:
             report.passed.append("large_change")
 
@@ -334,31 +340,40 @@ def contains_secret_value(text: str, files: list[DiffFile]) -> bool:
     return False
 
 
-def closing_action(report: Report, has_pr: bool) -> str:
-    """A única próxima ação. Com PR e sem bloqueio, é sempre "revise e dê o GO" (gss-guard/1)."""
+def closing_action(report: Report, has_pr: bool) -> gss_guard.FinalAction:
+    """A única próxima ação, sempre um membro da lista fechada ``FinalAction`` (gss-guard/2).
+
+    Com bloqueio, é a correção: trocar a chave se o bloqueio mais urgente for segredo,
+    corrigir nos outros casos. Sem bloqueio e com PR, o GO. Sem PR, esperar.
+    """
     if report.blocked:
-        return report.findings[0].how
+        first = next((f for f in report.findings if f.check in report.blocking), report.findings[0])
+        if first.check == "secrets":
+            return gss_guard.FinalAction.ROTATE_KEY
+        return gss_guard.FinalAction.FIX
     if has_pr:
-        return "Revise e dê o GO, se estiver de acordo."
-    return "Peça para abrir a proposta de mudança e, quando ela estiver aberta, revise e dê o GO."
+        return gss_guard.FinalAction.REVIEW_AND_GO
+    return gss_guard.FinalAction.WAIT
 
 
-def format_report(report: Report, has_pr: bool = False) -> str:
+def report_body(report: Report, has_pr: bool) -> list[str]:
     lines: list[str] = []
     if report.blocked:
-        lines.append("Resultado: bloqueado. A mudança ainda não deve entrar no projeto.")
+        lines.append("Resultado: bloqueado. A mudança ainda não deve seguir.")
     else:
         lines.append(
             "Resultado: a checagem automática não encontrou os riscos desta lista. "
-            "A entrada no projeto ainda depende da autorização da pessoa."
+            "A decisão continua sendo da pessoa."
         )
+        if not has_pr:
+            lines.append("Ainda não existe a proposta de mudança aberta para revisar.")
     if report.findings:
         lines.append("")
-        lines.append("Bloqueios:")
+        lines.append("Bloqueios:" if report.blocked else "Avisos da checagem:")
         for index, finding in enumerate(report.findings, start=1):
             location = ""
             if finding.path:
-                location = f" ({finding.path}" + (f":{finding.line}" if finding.line else "") + ")"
+                location = f" (`{finding.path}" + (f":{finding.line}" if finding.line else "") + "`)"
             lines.append(f"{index}.{location} {finding.why}")
             lines.append(f"   Como resolver: {finding.how}")
     if report.passed:
@@ -370,9 +385,13 @@ def format_report(report: Report, has_pr: bool = False) -> str:
         lines.append("")
         for warning in report.warnings:
             lines.append("Aviso: " + warning)
-    lines.append("")
-    lines.append(closing_action(report, has_pr))
-    return "\n".join(lines) + "\n"
+    return lines
+
+
+def format_report(report: Report, has_pr: bool = False) -> str:
+    """A fala: corpo de modelos fixos + o texto fixo da ação final (gss_guard.compose_speech)."""
+    action = closing_action(report, has_pr)
+    return gss_guard.compose_speech(report_body(report, has_pr), action, has_pr=has_pr, blocked=report.blocked) + "\n"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -414,7 +433,9 @@ def main(argv: list[str] | None = None) -> int:
         speech = format_report(report, args.has_pr)
         if args.json:
             data = report.to_dict()
-            data["next_action"] = closing_action(report, args.has_pr)
+            action = closing_action(report, args.has_pr)
+            data["next_action_id"] = action.value
+            data["next_action"] = gss_guard.final_action_text(action)
             text = json.dumps(data, ensure_ascii=False, indent=2)
         else:
             text = speech
@@ -428,6 +449,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(text)
         return 2 if report.blocked else 0
+    except gss_guard.SpeechError as exc:
+        print(f"erro: a fala do relatório quebrou a guarda ({exc.code}) e foi interrompida.", file=sys.stderr)
+        return 1
     except RuntimeError as exc:
         print(f"erro: {gss_guard.redact(str(exc))}", file=sys.stderr)
         return 1
