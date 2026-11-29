@@ -40,6 +40,7 @@ Este README é o índice do repositório. Cada skill tem uma linha, com o que el
 | [goekin-estimate](skills/goekin-estimate/SKILL.md) | Sugere a estimativa de cada issue, com a justificativa. | em desenvolvimento | [GOE-278](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-278) |
 | [goekin-refine-backlog](skills/goekin-refine-backlog/SKILL.md) | Revisa o backlog, completa o que falta nas issues e propõe a ordem. | em desenvolvimento | [GOE-279](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-279) |
 | [goekin-backlog-hygiene](skills/goekin-backlog-hygiene/SKILL.md) | Encontra duplicatas, issues paradas e órfãs. | em desenvolvimento | [GOE-280](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-280) |
+| [goekin-tech-debt](skills/goekin-tech-debt/SKILL.md) | Lê o código e as issues, aponta a dívida técnica e o risco de longo prazo em linguagem simples, e abre issues só em Backlog — sem duplicar — com o custo de adiar. | em desenvolvimento | [GOE-429](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-429) |
 | [goekin-plan-cycle](skills/goekin-plan-cycle/SKILL.md) | Propõe o próximo ciclo pela capacidade do time: o que cabe, o que fica de fora e por quê. Só aplica (ciclo e a fazer juntos) com ordem explícita, e registra o plano na descrição do ciclo. | em desenvolvimento | [GOE-281](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-281) |
 
 ### Execução
@@ -50,6 +51,7 @@ Este README é o índice do repositório. Cada skill tem uma linha, com o que el
 | [goekin-handoff](skills/goekin-handoff/SKILL.md) | Passa o trabalho entre agentes, ou entre agente e humano, com o contexto registrado na issue. | em desenvolvimento | [GOE-284](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-284) |
 | [goekin-review-pr](skills/goekin-review-pr/SKILL.md) | Revisa o PR contra a issue e os critérios de aceite. | em desenvolvimento | [GOE-285](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-285) |
 | [goekin-qa](skills/goekin-qa/SKILL.md) | Testa a entrega e registra o veredito na issue. | em desenvolvimento | [GOE-286](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-286) |
+| [`goekin-merge-coach`](skills/goekin-merge-coach/SKILL.md) | Soma os pareceres da revisão, do teste e da checagem automática e diz se a mudança está pronta para o GO, ou o que falta. | em desenvolvimento | [GOE-428](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-428) |
 
 ### Entrega e acompanhamento
 
@@ -58,6 +60,7 @@ Este README é o índice do repositório. Cada skill tem uma linha, com o que el
 | [goekin-release](skills/goekin-release/SKILL.md) | Gera o changelog e as release notes a partir das issues entregues. | em desenvolvimento | [GOE-287](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-287) |
 | [goekin-monitor-cycle](skills/goekin-monitor-cycle/SKILL.md) | Acompanha burn-down, capacidade e riscos do ciclo. | em desenvolvimento | [GOE-282](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-282) |
 | [goekin-standup](skills/goekin-standup/SKILL.md) | Resume o que andou, o que vem e o que está travado. | em desenvolvimento | [GOE-283](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-283) |
+| [goekin-next-step](skills/goekin-next-step/SKILL.md) | Olha o board e responde o que fazer agora, com uma só ação, o link da issue e o motivo. | em desenvolvimento | [GOE-431](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-431) |
 | [goekin-health-check](skills/goekin-health-check/SKILL.md) | Faz um diagnóstico periódico do projeto (testes, dependências, segredos, backup e ambientes), com uma nota e um plano de melhoria. | em desenvolvimento | [GOE-430](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-430) |
 | [goekin-client-report](skills/goekin-client-report/SKILL.md) | Escreve o status do projeto para o cliente, para revisão humana antes do envio. | em desenvolvimento | [GOE-289](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-289) |
 | [goekin-retro](skills/goekin-retro/SKILL.md) | Levanta o que funcionou e o que mudar no fim do ciclo. | em desenvolvimento | [GOE-290](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-290) |
