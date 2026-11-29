@@ -20,6 +20,7 @@ Este README é o índice do repositório. Cada skill tem uma linha, com o que el
 |---|---|---|---|
 | [goekin-workflow](skills/goekin-workflow/SKILL.md) | Fluxo padrão que todo agente segue em qualquer repositório: quem move cada status, quando comentar, como nomear branch e PR e o que fazer com trabalho novo. As outras skills se apoiam nela. | em desenvolvimento | [GOE-343](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-343) |
 | [goekin-install](skills/goekin-install/SKILL.md) | Instala, atualiza ou desinstala a GSS no projeto, escrevendo um bloco idempotente no `AGENTS.md` e no `CLAUDE.md`, sem apagar o que já existe e sem gravar chaves. | em desenvolvimento | [GOE-424](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-424) |
+| [goekin-explain](skills/goekin-explain/SKILL.md) | Traduz issue, proposta de mudança, veredito de teste e andamento do período de trabalho para linguagem leiga, em até 5 frases, e termina com uma única próxima ação. Outras skills se apoiam nela. | em desenvolvimento | [GOE-426](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-426) |
 
 ### Entrada
 
