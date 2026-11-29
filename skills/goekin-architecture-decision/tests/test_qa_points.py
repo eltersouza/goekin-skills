@@ -35,6 +35,8 @@ NO_REASON = (
     "Nenhuma alternativa, pois nada.", "Nenhuma alternativa porque sim.", "Nenhuma alternativa, porque não.",
     "Nenhuma alternativa viável.", "Não existem alternativas.", "None.", "Não há outra opção.",
     "Nenhuma opção.", "MySQL.\nNenhuma alternativa.",
+    # Uma palavra só não é motivo: o motivo pede pelo menos duas palavras com conteúdo.
+    "Nenhuma alternativa, porque prazo.", "Não há alternativa, pois custo.", "Sem alternativas, já que lei.",
 )
 GOOD_ALTERNATIVES = (
     "MySQL, descartado pelo custo de operação.",
@@ -196,6 +198,15 @@ class SanitizacaoTest(unittest.TestCase):
                     self.assertEqual(info["fields"].get("Status"), "Proposed")
                     self.assertEqual(info["sections"], list(SECTIONS))
                     self.assertEqual(check_json(proj)[1]["findings"], [])
+
+    def test_quebra_estranha_no_texto_livre_vira_linha_e_nao_some(self) -> None:
+        for label, guard in GUARDS:
+            for sep in BREAKS:
+                with self.subTest(guarda=label, sep=repr(sep)), use_guard(guard):
+                    code, data, out = draft_json(make_project(), "--context", f"Linha um.{sep}Linha dois.")
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("Linha um.\nLinha dois.", data["content"])
+                    self.assertEqual(adr.clean_block(f"a{sep}b", "context"), "a\nb")
 
     def test_titulo_com_colchetes_nao_quebra_o_indice(self) -> None:
         for label, guard in GUARDS:

@@ -142,10 +142,10 @@ def build() -> list[Sabotage]:
     sabs = [
         # 1-2. Alternativas: marcadores vazios e "nenhuma" sem motivo de verdade
         _off("A-empty-words", "N/A, TBD e afins deixam de contar como vazio",
-             "EMPTY_WORDS = frozenset(\n", "EMPTY_WORDS = frozenset() or frozenset(\n"),
+             "EMPTY_WORDS = frozenset(\n", "EMPTY_WORDS = frozenset() and frozenset(\n"),
         _off("A-empty-only-na", "só 'n/a' conta como vazio", "    if all(w in EMPTY_WORDS for w in words):",
              '    if body.strip().lower() == "n/a":'),
-        _off("A-no-words", "texto sem letra nem número (traço) passa", '    if not words:\n        return "vazia"\n', ""),
+        _off("A-no-words", "texto sem letra nem número (traço) passa", '    if not words:\n        return "vazia"\n', '    if not words:\n        return None\n'),
         _off("A-negative-off", "'nenhuma', 'não há' e 'sem alternativas' não pedem motivo",
              "    r\"\\b(?:nenhum|nenhuma|", "    r\"\\b(?:nenhumXX|nenhumaXX|"),
         _off("A-negative-nao-ha", "'não há/houve/existe' não pede motivo",
