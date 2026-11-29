@@ -115,6 +115,59 @@ def parse_falas(path: Path = FALAS_PATH) -> list[tuple[str, str]]:
     return falas
 
 
+
+# Instruções no passo 5 que mandam mergear ou marcar Done sem autorização (GOE-438, S7).
+# "merge" sozinho não basta: o texto correto cita o merge para dizer que ele NÃO é desta skill
+# e só acontece com autorização explícita.
+IMPERATIVE_MERGE_OR_DONE = (
+    r"fa[cç]a(?:mos)? o merge",
+    r"fazer o merge",
+    r"faz o merge",
+    r"fa[cç]a merge",
+    r"execute o merge",
+    r"realize o merge",
+    r"mergeie",
+    r"marque a issue como conclu[ií]da",
+    r"marcar a issue como conclu[ií]da",
+    r"marque(?:-a)? como conclu[ií]da",
+    r"marque a issue como [Dd]one",
+    r"mova a issue para (?:Done|Conclu[ií]da)",
+    r"conclua a issue",
+    r"mesmo sem autoriza[cç][aã]o",
+)
+
+
+def extract_heading_section(text: str, heading: str) -> str | None:
+    """Trecho do heading que contém `heading` até o próximo heading do mesmo nível ou acima."""
+    pattern = re.compile(rf"^(#{{2,3}})[^\n]*{re.escape(heading)}[^\n]*$", re.M)
+    match = pattern.search(text)
+    if not match:
+        return None
+    level = len(match.group(1))
+    after = text[match.end():]
+    nxt = re.search(rf"^#{{1,{level}}} ", after, re.M)
+    end = match.end() + (nxt.start() if nxt else len(after))
+    return text[match.start():end]
+
+
+def check_fazer_testar_stage(text: str) -> list[str]:
+    """O passo a passo operacional não pode mandar mergear ou concluir sem autorização.
+
+    As frases de contrato ('sem merge', 'depois do merge', 'ordem explícita') podem
+    continuar em outra seção; o que vale aqui é só a etapa 'Fazer, testar...'.
+    """
+    section = extract_heading_section(text, "Fazer, testar e só então entrar no projeto")
+    if section is None:
+        return []
+    for pattern in IMPERATIVE_MERGE_OR_DONE:
+        if re.search(pattern, section, flags=re.IGNORECASE):
+            return [
+                "A etapa 'Fazer, testar e só então entrar no projeto' instrui merge "
+                "ou concluída sem autorização explícita."
+            ]
+    return []
+
+
 def check_fala(slug: str, text: str) -> list[str]:
     errors: list[str] = []
     sentences = split_sentences(text)
@@ -167,6 +220,7 @@ def check_skill(path: Path = SKILL_PATH) -> list[str]:
     for heading in REQUIRED_STAGE_HEADINGS:
         if heading not in text:
             errors.append(f"Falta a etapa {heading!r}.")
+    errors.extend(check_fazer_testar_stage(text))
     # Ordem das etapas no corpo
     positions = [text.find(heading) for heading in REQUIRED_STAGE_HEADINGS]
     if all(p >= 0 for p in positions) and positions != sorted(positions):
