@@ -17,6 +17,26 @@ sys.path.insert(0, str(SCRIPTS))
 import check_pr  # noqa: E402
 
 FAKE_GITHUB_TOKEN = "ghp_" + "TESTSECRETVALUE" + "0" * 16
+# Valores sintéticos (GOE-443). Os testes conferem que o relatório não os ecoa.
+SYNTHETIC_SK_TEST = "sk_test_" + "SYNTHETICVALUE" + "00000"
+SYNTHETIC_GK = "gk_" + "SYNTHETICVALUE" + "0000000000"
+SYNTHETIC_WHSEC = "whsec_" + "SYNTHETICVALUE" + "00000"
+SYNTHETIC_SB = "sb_secret_" + "SYNTHETICVALUE" + "000"
+SYNTHETIC_PASSWORD = "supersecretpassword123"
+
+ALLOWED_GIT_SUBCOMMANDS = frozenset({"diff", "rev-parse", "merge-base"})
+
+
+def _tree(repo: Path) -> dict[str, bytes]:
+    return {
+        str(path.relative_to(repo)): path.read_bytes()
+        for path in repo.rglob("*")
+        if path.is_file() and ".git" not in path.parts
+    }
+
+
+def _head(repo: Path) -> str:
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -183,6 +203,150 @@ class GuardrailsTests(unittest.TestCase):
         self.assertIn("Desligada: secrets", out)
         self.assertIn("desligada", out.lower())
         self.assertNotIn(FAKE_GITHUB_TOKEN, out + err)
+
+
+    def test_check_pr_does_not_write_or_merge(self) -> None:
+        """GOE-440 / S5: exercita o script de verdade; falha se gravar ou chamar merge."""
+        repo = init_repo()
+        _git(repo, "checkout", "-b", "feat")
+        (repo / "NOTES.md").write_text("notas\n", encoding="utf-8")
+        commit_all(repo, "docs")
+        before_tree, before_head = _tree(repo), _head(repo)
+        recorded: list[list[str]] = []
+        real_run = check_pr.subprocess.run
+
+        def wrapped(cmd, *args, **kwargs):
+            recorded.append([str(part) for part in cmd])
+            return real_run(cmd, *args, **kwargs)
+
+        check_pr.subprocess.run = wrapped  # type: ignore[method-assign]
+        try:
+            code, out, err = run_cli(repo)
+        finally:
+            check_pr.subprocess.run = real_run  # type: ignore[method-assign]
+        self.assertEqual(code, 0, err)
+        self.assertEqual(_tree(repo), before_tree)
+        self.assertEqual(_head(repo), before_head)
+        self.assertTrue(recorded, "o script precisa ter chamado o git (leitura)")
+        for cmd in recorded:
+            prog = Path(cmd[0]).name
+            if prog == "gh" or (len(cmd) >= 3 and "pr" in cmd and "merge" in cmd):
+                self.fail(f"chamada proibida: {cmd}")
+            if prog != "git":
+                self.fail(f"comando inesperado: {cmd}")
+            sub = next((arg for arg in cmd[1:] if not arg.startswith("-")), "")
+            self.assertIn(
+                sub,
+                ALLOWED_GIT_SUBCOMMANDS,
+                f"git {sub} não é leitura ({cmd})",
+            )
+        # O SKILL.md continuar certo não basta: o que vale é o script.
+        skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("nunca faz o merge", skill.lower())
+
+    def test_large_change_boundaries(self) -> None:
+        """GOE-441 / S1: no limite passa; um acima bloqueia (399/400/401 e 14/15/16)."""
+        for count, should_block in ((14, False), (15, False), (16, True)):
+            with self.subTest(files=count):
+                repo = init_repo()
+                _git(repo, "checkout", "-b", "feat")
+                (repo / "docs").mkdir()
+                for i in range(count):
+                    (repo / "docs" / f"p{i}.md").write_text("x\n", encoding="utf-8")
+                commit_all(repo, f"{count} files")
+                code, out, err = run_cli(repo, "--reviews", "0")
+                if should_block:
+                    self.assertEqual(code, 2, out + err)
+                    self.assertIn("grande", out)
+                else:
+                    self.assertEqual(code, 0, out + err)
+                    self.assertNotIn("Bloqueios:", out)
+        for count, should_block in ((399, False), (400, False), (401, True)):
+            with self.subTest(lines=count):
+                repo = init_repo()
+                _git(repo, "checkout", "-b", "feat")
+                (repo / "docs").mkdir()
+                (repo / "docs" / "big.md").write_text("x\n" * count, encoding="utf-8")
+                commit_all(repo, f"{count} lines")
+                code, out, err = run_cli(repo, "--reviews", "0")
+                if should_block:
+                    self.assertEqual(code, 2, out + err)
+                    self.assertIn("grande", out)
+                else:
+                    self.assertEqual(code, 0, out + err)
+                    self.assertNotIn("Bloqueios:", out)
+
+    def test_config_limit_override_is_respected_at_its_boundary(self) -> None:
+        repo = init_repo()
+        _git(repo, "checkout", "-b", "feat")
+        (repo / "docs").mkdir()
+        for i in range(3):
+            (repo / "docs" / f"p{i}.md").write_text("x\n", encoding="utf-8")
+        commit_all(repo, "3 files")
+        config = repo / "guardrails.json"
+        config.write_text(json.dumps({"checks": {"large_change": {"max_files": 3}}}), encoding="utf-8")
+        code, out, err = run_cli(repo, "--config", str(config))
+        self.assertEqual(code, 0, out + err)
+        (repo / "docs" / "p3.md").write_text("x\n", encoding="utf-8")
+        commit_all(repo, "4 files")
+        code, out, err = run_cli(repo, "--config", str(config))
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("grande", out)
+
+    def test_missing_config_fails_and_does_not_fall_back_silently(self) -> None:
+        """GOE-442 / S2: --config ausente fecha em falha; não segue com o padrão."""
+        repo = init_repo()
+        _git(repo, "checkout", "-b", "feat")
+        (repo / "NOTES.md").write_text("ok\n", encoding="utf-8")
+        commit_all(repo, "docs")
+        missing = repo / "no-such-guardrails.json"
+        code, out, err = run_cli(repo, "--config", str(missing))
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("não encontrado", (out + err).lower())
+        self.assertNotIn("não encontrou os riscos", out)
+
+    def test_invalid_config_fails_with_treated_message(self) -> None:
+        """GOE-442 / S2: JSON inválido fecha em falha, com mensagem tratada."""
+        repo = init_repo()
+        _git(repo, "checkout", "-b", "feat")
+        (repo / "NOTES.md").write_text("ok\n", encoding="utf-8")
+        commit_all(repo, "docs")
+        config = repo / "guardrails.json"
+        config.write_text("{ isto não é json", encoding="utf-8")
+        code, out, err = run_cli(repo, "--config", str(config))
+        self.assertEqual(code, 1, out + err)
+        combined = out + err
+        self.assertIn("inválido", combined.lower())
+        self.assertNotIn("JSONDecodeError", combined)
+        self.assertNotIn("Traceback", combined)
+        self.assertNotIn("não encontrou os riscos", out)
+
+    def test_default_patterns_catch_suite_secrets_without_echoing(self) -> None:
+        """GOE-443 / S10: gk_, sk_test_, whsec_, sb_secret_ e senha sem aspas."""
+        cases = (
+            ("sk_test", f'KEY = "{SYNTHETIC_SK_TEST}"\n', SYNTHETIC_SK_TEST),
+            ("gk", f'KEY = "{SYNTHETIC_GK}"\n', SYNTHETIC_GK),
+            ("whsec", f'KEY = "{SYNTHETIC_WHSEC}"\n', SYNTHETIC_WHSEC),
+            ("sb_secret", f'KEY = "{SYNTHETIC_SB}"\n', SYNTHETIC_SB),
+            ("password_unquoted", f"password = {SYNTHETIC_PASSWORD}\n", SYNTHETIC_PASSWORD),
+        )
+        for label, source, secret in cases:
+            with self.subTest(label=label):
+                repo = init_repo()
+                _git(repo, "checkout", "-b", "feat")
+                (repo / "src").mkdir()
+                (repo / "src" / "app.py").write_text(source, encoding="utf-8")
+                (repo / "tests").mkdir()
+                (repo / "tests" / "test_app.py").write_text(
+                    "def test_ok():\n    assert True\n", encoding="utf-8"
+                )
+                commit_all(repo, label)
+                code, out, err = run_cli(repo)
+                self.assertEqual(code, 2, out + err)
+                self.assertIn("bloqueado", out.lower())
+                self.assertIn("src/app.py", out)
+                combined = out + err
+                self.assertNotIn(secret, combined)
 
     def test_skill_never_merges_and_names_explain_contract(self) -> None:
         text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")

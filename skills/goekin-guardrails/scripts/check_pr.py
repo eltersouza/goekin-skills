@@ -26,10 +26,14 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("chave da AWS", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("token do Slack", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
     ("chave Stripe ao vivo", re.compile(r"\bsk_live_[A-Za-z0-9]{16,}\b")),
+    ("chave Stripe de teste", re.compile(r"\bsk_test_[A-Za-z0-9]{16,}\b")),
+    ("chave do GoEkin", re.compile(r"\bgk_[A-Za-z0-9]{16,}\b")),
+    ("segredo de webhook", re.compile(r"\bwhsec_[A-Za-z0-9]{16,}\b")),
+    ("segredo do Supabase", re.compile(r"\bsb_secret_[A-Za-z0-9]{16,}\b")),
     (
         "valor de senha ou token",
         re.compile(
-            r"""(?i)(?:api[_-]?key|secret|token|password|passwd|access[_-]?key)\s*[:=]\s*['\"][^'\"\s]{12,}['\"]"""
+            r"""(?i)(?:api[_-]?key|secret|token|password|passwd|access[_-]?key)\s*[:=]\s*(?:['\"][^'\"\s]{12,}['\"]|[^\s'\"#]{12,})"""
         ),
     ),
 )
@@ -93,16 +97,23 @@ def deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
+def _read_override(path: Path) -> dict:
+    try:
+        return load_json(path)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"arquivo de configuração inválido: {path} (JSON malformado)") from exc
+
+
 def load_config(project_dir: Path, config_path: Path | None) -> dict:
     config = load_json(DEFAULTS_PATH)
     if config_path is not None:
         if not config_path.is_file():
-            raise SystemExit(f"erro: arquivo de configuração não encontrado: {config_path}")
-        return deep_merge(config, load_json(config_path))
+            raise RuntimeError(f"arquivo de configuração não encontrado: {config_path}")
+        return deep_merge(config, _read_override(config_path))
     for rel in PROJECT_CONFIG_CANDIDATES:
         candidate = project_dir / rel
         if candidate.is_file():
-            return deep_merge(config, load_json(candidate))
+            return deep_merge(config, _read_override(candidate))
     return config
 
 
