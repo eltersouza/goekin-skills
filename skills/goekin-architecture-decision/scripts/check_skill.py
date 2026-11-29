@@ -15,7 +15,33 @@ REPO_ROOT = SKILL_DIR.parents[1]
 SKILL_MD = SKILL_DIR / "SKILL.md"
 FALAS_MD = SKILL_DIR / "references" / "falas.md"
 SCRIPT = SKILL_DIR / "scripts" / "adr.py"
+LOADER = SKILL_DIR / "scripts" / "gss_guard_loader.py"
+SKILL_README = SKILL_DIR / "README.md"
 README = REPO_ROOT / "README.md"
+# O carregador desta skill é cópia fiel do de referência da goekin-guardrails.
+REFERENCE_LOADER = SKILL_DIR.parent / "goekin-guardrails" / "references" / "gss_guard_loader.py"
+
+sys.path.insert(0, str(SKILL_DIR / "scripts"))
+from gss_guard_loader import get_guard  # noqa: E402  (contrato gss-guard/2, com fallback)
+
+GUARD, IS_FALLBACK = get_guard(SKILL_DIR.parent)
+A = GUARD.FinalAction
+
+# Situação da fala -> (ação final da lista fechada, has_pr, blocked).
+# Tem de ser igual ao FINAL_ACTIONS do adr.py (um teste confere).
+EXPECTED_FINAL = {
+    "draft": ("wait", False, False),
+    "draft_pr": ("review_and_go", True, False),
+    "input": ("fix", False, True),
+    "conflict": ("fix", False, True),
+    "secret": ("rotate_key", False, True),
+    "check_empty": ("wait", False, False),
+    "check_ok": ("wait", False, False),
+    "check_problems": ("fix", False, True),
+    "check_secret": ("rotate_key", False, True),
+}
+FALA_HEADING = re.compile(r"\((\w+)\s*→\s*(\w+)\)\s*$")
+LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
 JARGON = re.compile(r"\b(PR|CI|ciclo|deploy|merge)\b", re.IGNORECASE)
 
@@ -61,11 +87,6 @@ NETWORK = re.compile(
     r"\b(urllib|requests|httpx|aiohttp|httplib|subprocess)\b"
     r"|\bos\.system\b|\bsave_issue\b",
 )
-NEXT_STARTS = (
-    "Peça ",
-    "Revise ",
-    "Pode repetir ",
-)
 
 
 def heading_section(text: str, heading: str) -> str:
@@ -102,9 +123,102 @@ def operational_violations(passo: str) -> list[str]:
     return bad
 
 
-def last_sentence(speech: str) -> str:
-    parts = [s.strip() for s in re.split(r"(?<=\.)\s+", speech) if s.strip()]
-    return parts[-1] if parts else ""
+def strip_frontmatter(text: str) -> tuple[str, str]:
+    """(frontmatter, corpo). Do frontmatter, só a description passa pelo lint."""
+    match = re.match(r"\A---\n(.*?)\n---\n", text, flags=re.DOTALL)
+    if not match:
+        return "", text
+    return match.group(1), text[match.end():]
+
+
+def doc_lint_violations(label: str, text: str) -> list[str]:
+    """O lint de documento do gss-guard/2 (lint_document), sem exceções locais.
+
+    O endereço dos links sai (é caminho, não texto); o texto do link fica. A
+    description do frontmatter passa pelo mesmo lint, sozinha.
+    """
+    front, body = strip_frontmatter(LINK.sub(r"\1", text))
+    errors: list[str] = []
+    parts = [body]
+    desc = re.search(r"^description:\s*(.+)$", front, flags=re.MULTILINE)
+    if desc:
+        parts.append(desc.group(1))
+    for part in parts:
+        for hit in GUARD.lint_document(part):
+            errors.append(f"O lint do gss-guard/2 acusou {hit.synonym!r} no {label}: {hit.phrase[:160]!r}")
+    return errors
+
+
+def readme_row(readme: str) -> str:
+    """A linha do índice desta skill no README da raiz."""
+    return "\n".join(line for line in readme.splitlines() if "skills/goekin-architecture-decision/" in line)
+
+
+def fala_blocks(falas: str) -> list[tuple[str, list[str]]]:
+    """(título, parágrafos) de cada modelo; cada parágrafo numa linha só."""
+    out = []
+    for match in re.finditer(r"^## ([^\n]+)\n(.*?)(?=^## |\Z)", falas, flags=re.MULTILINE | re.DOTALL):
+        paragraphs = [
+            " ".join(line.strip() for line in para.splitlines() if line.strip())
+            for para in re.split(r"\n\s*\n", match.group(2))
+            if para.strip() and not para.strip().startswith("(")
+        ]
+        out.append((match.group(1).strip(), paragraphs))
+    return out
+
+
+def falas_violations(falas: str) -> list[str]:
+    """Cada modelo: corpo + o texto fixo da ação final declarada no título."""
+    errors: list[str] = []
+    seen: set[str] = set()
+    for heading, paragraphs in fala_blocks(falas):
+        speech = "\n\n".join(paragraphs)
+        if not speech:
+            errors.append(f"A fala {heading!r} está vazia.")
+            continue
+        declared = FALA_HEADING.search(heading)
+        if not declared or declared.group(1) not in EXPECTED_FINAL:
+            errors.append(f"A fala {heading!r} precisa declarar (situação → ação final) no título.")
+            continue
+        situation, final_id = declared.group(1), declared.group(2)
+        expected_id, has_pr, blocked = EXPECTED_FINAL[situation]
+        seen.add(situation)
+        if final_id != expected_id:
+            errors.append(f"A fala {heading!r}: {situation} termina em {expected_id}, não em {final_id}.")
+        if len(paragraphs) != 2:
+            errors.append(f"A fala {heading!r} precisa ser corpo + texto fixo, em dois parágrafos.")
+        parts = [x for x in re.split(r"(?<=\.)\s+", speech) if x.strip()]
+        if len(parts) < 2 or len(parts) > 5:
+            errors.append(f"Cada fala precisa ter 2 a 5 frases (achadas {len(parts)}): {speech!r}")
+        found = GUARD.final_action_of(speech)
+        if found is None or found.value != expected_id:
+            errors.append(f"A última frase da fala {heading!r} precisa ser o texto fixo de {expected_id}.")
+        if re.search(r"(?i)\bgo\b", "\n\n".join(paragraphs[:-1])):
+            errors.append(f"A fala {heading!r} cita o GO fora do texto fixo da ação final.")
+        for problem in GUARD.check_speech(speech, has_pr=has_pr, blocked=blocked):
+            errors.append(f"A fala {heading!r} quebrou a guarda ({problem.code}).")
+        if GUARD.has_secret(speech, skip_placeholders=False):
+            errors.append(f"A fala {heading!r} contém um valor que parece segredo.")
+    for situation in EXPECTED_FINAL:
+        if situation not in seen:
+            errors.append(f"Falta a fala de {situation!r}.")
+    return errors
+
+
+def loader_violations() -> list[str]:
+    """O carregador é o de referência do gss-guard/2, sem nenhuma diferença."""
+    if not LOADER.is_file():
+        return [f"Falta {LOADER}"]
+    src = LOADER.read_text(encoding="utf-8")
+    errors: list[str] = []
+    for needed in ("def load_gss_guard", "def get_guard", "MIN_CONTRACT_VERSION = 2", "FALLBACK_WARNING"):
+        if needed not in src:
+            errors.append(f"O gss_guard_loader.py não é o carregador do gss-guard/2 (falta {needed}).")
+    if REFERENCE_LOADER.is_file() and REFERENCE_LOADER.read_bytes() != LOADER.read_bytes():
+        errors.append(
+            "O gss_guard_loader.py precisa ser cópia fiel de goekin-guardrails/references/gss_guard_loader.py."
+        )
+    return errors
 
 
 def check() -> list[str]:
@@ -125,8 +239,8 @@ def check() -> list[str]:
         errors.append("O SKILL.md precisa do fallback quando a explain não estiver neste checkout.")
     if "architecture-decision-records" not in plain or "não copia" not in plain.lower():
         errors.append("O SKILL.md precisa referenciar a architecture-decision-records pelo nome, sem copiar.")
-    if "nunca sugira o merge" not in plain.lower():
-        errors.append("O SKILL.md precisa dizer que nunca sugere o merge.")
+    if "sugerir o merge" not in heading_section(skill, "Não faça"):
+        errors.append("O Não faça do SKILL.md precisa vedar sugerir o merge.")
     for status in ("Proposed", "Accepted", "Deprecated", "Superseded by ADR-NNNN"):
         if status not in plain:
             errors.append(f"O SKILL.md precisa listar o status {status}.")
@@ -143,6 +257,10 @@ def check() -> list[str]:
         errors.append("O SKILL.md precisa dizer que registro aceito não se reescreve; muda-se com um novo que o substitui.")
     if "--person-ok" not in plain or "só nasce `Accepted`" not in skill and "só nasce Accepted" not in plain:
         errors.append("O SKILL.md precisa dizer que o registro só nasce Accepted com o ok da pessoa.")
+    if "N/A" not in plain or "não valem como alternativa" not in plain:
+        errors.append("O SKILL.md precisa dizer que marcadores vazios (N/A, traço) não valem como alternativa.")
+    if "quebra de linha" not in plain or "--pr-url" not in plain or "credencial" not in plain:
+        errors.append("O SKILL.md precisa dizer que campos são sanitizados e que o --pr-url não leva credencial.")
     if "alternativas são obrigatórias" not in plain.lower() or "motivo na mesma frase" not in plain:
         errors.append("O SKILL.md precisa dizer que as alternativas são obrigatórias e que 'nenhuma alternativa' só vale com o motivo na mesma frase.")
     if "Nenhuma alternativa foi registrada" in skill:
@@ -194,25 +312,8 @@ def check() -> list[str]:
             if sentence.startswith("#"):
                 continue
             if JARGON.search(sentence):
-                errors.append(
-                    f"A fala usa jargão (merge, PR, CI, ciclo, deploy): {sentence!r}"
-                )
-        for block in re.split(r"^## .+$", models, flags=re.MULTILINE):
-            speech = " ".join(
-                line.strip()
-                for line in block.splitlines()
-                if line.strip() and not line.startswith("(")
-            )
-            if not speech:
-                continue
-            n_sentences = len([s for s in re.split(r"(?<=\.)\s+", speech) if s.strip()])
-            if n_sentences < 2 or n_sentences > 5:
-                errors.append(
-                    f"Cada fala precisa ter 2 a 5 frases (achadas {n_sentences}): {speech!r}"
-                )
-            last = last_sentence(speech)
-            if not last.startswith(NEXT_STARTS):
-                errors.append(f"A última frase da fala precisa ser a próxima ação: {speech!r}")
+                errors.append(f"A fala usa jargão (merge, PR, CI, ciclo, deploy): {sentence!r}")
+        errors.extend(falas_violations(models))
 
     if not SCRIPT.is_file():
         errors.append(f"Falta {SCRIPT}")
@@ -224,8 +325,29 @@ def check() -> list[str]:
             errors.append("O adr.py não pode chamar git merge, git push nem gh pr merge.")
         if NETWORK.search(src):
             errors.append("O adr.py não pode chamar rede, subprocesso nem save_issue.")
-        if "os.environ" in src or "GOEKIN_API_KEY" in src:
+        if "os.environ" in src or "getenv" in src or "GOEKIN_API_KEY" in src:
             errors.append("O adr.py não pode ler variável de ambiente para se autenticar.")
+        for needed in ("get_guard", "GUARD.compose_speech(", "GUARD.check_speech(", "GUARD.find_secrets(",
+                       "GUARD.has_secret(", "GUARD.redact("):
+            if needed not in src:
+                errors.append(f"O adr.py precisa usar o gss-guard/2 ({needed}).")
+        if re.search(r"(?i)revise e d[eê] o go", src) or any(
+            str(text) in src for text in GUARD.FINAL_ACTION_TEMPLATES.values()
+        ):
+            errors.append("O adr.py não escreve a frase final à mão: ela vem de compose_speech.")
+        if "SECRET_PATTERNS" in src or re.search(r"gh\[pousr\]|ghp_|xox\[", src):
+            errors.append("O adr.py não tem regex própria de segredo: usa o find_secrets() do contrato.")
+    errors.extend(loader_violations())
+    if "gss-guard/2" not in skill or "get_guard" not in skill or "compose_speech" not in skill:
+        errors.append("O SKILL.md precisa citar o contrato gss-guard/2, o get_guard() e o compose_speech().")
+
+    errors.extend(doc_lint_violations("SKILL.md", skill))
+    if not SKILL_README.is_file():
+        errors.append(f"Falta {SKILL_README}")
+    else:
+        errors.extend(doc_lint_violations("README da skill", SKILL_README.read_text(encoding="utf-8")))
+    errors.extend(doc_lint_violations("índice do README", readme_row(readme)))
+    errors.extend(doc_lint_violations("falas.md", falas))
 
     return errors
 

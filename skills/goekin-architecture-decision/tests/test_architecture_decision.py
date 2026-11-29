@@ -29,6 +29,7 @@ CHECK_SKILL = SKILL_DIR / "scripts" / "check_skill.py"
 README = REPO_ROOT / "README.md"
 
 sys.path.insert(0, str(SKILL_DIR / "scripts"))
+import adr  # noqa: E402
 import check_skill  # noqa: E402
 
 SECRET = "ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -47,12 +48,30 @@ BASE = [
 ]
 
 
+_TMP: tempfile.TemporaryDirectory[str] | None = None
+
+
+def _scratch() -> Path:
+    """Pasta de trabalho dentro da pasta de rascunho da suíte (apagada no fim)."""
+    global _TMP
+    if _TMP is None:
+        _TMP = tempfile.TemporaryDirectory(prefix="gss-adr-433-run-")
+    return Path(tempfile.mkdtemp(dir=_TMP.name))
+
+
+def tearDownModule() -> None:
+    global _TMP
+    if _TMP is not None:
+        _TMP.cleanup()
+        _TMP = None
+
+
 def run_adr(
     *args: str,
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    work = cwd or Path(tempfile.mkdtemp())
+    work = cwd or _scratch()
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],
         cwd=str(work),
@@ -148,36 +167,55 @@ class ContratoTest(unittest.TestCase):
             "docs/adr/", "## Contexto", "## Decisão", "## Alternativas consideradas", "## Consequências",
             "Proposed", "Accepted", "Deprecated", "Superseded by ADR-NNNN", "não se reescreve",
             "linka a issue", "de volta", "sempre entra por pedido de mudança", "nunca direto na principal",
-            "nunca sugira o merge", "Via: GSS", "architecture-decision-records", "--person-ok",
+            "sugerir o merge", "Via: GSS", "architecture-decision-records", "--person-ok",
         ):
             self.assertIn(needle, skill.lower() if needle.islower() else skill)
 
 
+FINAL_TEXTS = (
+    "Revise e dê o GO, se estiver de acordo.",
+    "Peça para corrigir o que foi apontado e repetir a verificação.",
+    "Me dê o ok para mover a issue para Todo, se concordar.",
+    "Me dê o ok para criar a issue em Backlog, sem período de trabalho, se concordar.",
+    "Peça para trocar a chave exposta e repetir a verificação.",
+    "Espere o que está pendente acontecer e repita a verificação depois.",
+)
+
+
+def flat(text: str) -> str:
+    """Fala comparável: parágrafos separados por linha em branco, cada um numa linha."""
+    return "\n\n".join(" ".join(p.split()) for p in re.split(r"\n\s*\n", text.strip()))
+
+
 class FalasTest(unittest.TestCase):
     def test_falas_seguem_explain_sem_jargao_nem_merge(self) -> None:
-        text = FALAS_MD.read_text(encoding="utf-8")
-        _, _, rest = text.partition("## ")
-        models = "## " + rest
-        blocks = [b.strip() for b in re.split(r"^## .+$", models, flags=re.MULTILINE) if b.strip()]
-        self.assertGreaterEqual(len(blocks), 10)
-        for block in blocks:
-            self.assertIsNone(JARGON.search(block), block)
-            parts = [s for s in re.split(r"(?<=\.)\s+", block) if s.strip()]
-            self.assertTrue(2 <= len(parts) <= 5, block)
-            self.assertTrue(parts[-1].startswith(("Peça ", "Revise ", "Pode repetir ")), block)
+        blocks = check_skill.fala_blocks(FALAS_MD.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(blocks), 14)
+        for heading, paragraphs in blocks:
+            body = " ".join(paragraphs)
+            self.assertIsNone(JARGON.search(body), heading)
+            parts = [s for s in re.split(r"(?<=\.)\s+", body) if s.strip()]
+            self.assertTrue(2 <= len(parts) <= 5, heading)
+            self.assertIn(parts[-1], FINAL_TEXTS, heading)
+            self.assertEqual(len(paragraphs), 2, heading)
 
     def model(self, title: str) -> str:
-        text = FALAS_MD.read_text(encoding="utf-8")
-        match = re.search(rf"^## {re.escape(title)}\n\n(.+?)(?=\n\n## |\Z)", text, re.MULTILINE | re.DOTALL)
-        self.assertIsNotNone(match, title)
-        return " ".join(match.group(1).split())
+        for heading, paragraphs in check_skill.fala_blocks(FALAS_MD.read_text(encoding="utf-8")):
+            if heading.split(" (")[0] == title:
+                return "\n\n".join(paragraphs)
+        self.fail(title)
+
+    def assertModel(self, text: str, title: str) -> None:  # noqa: N802
+        self.assertEqual(flat(text), self.model(title))
 
     def test_saida_real_bate_com_os_modelos(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             empty = make_project(tmp_path / "vazio")
             data = json.loads(draft(empty).stdout)
-            self.assertEqual(data["text"], self.model("Registro preparado"))
+            self.assertModel(data["text"], "Registro preparado")
+            data = json.loads(draft(empty, "--pr-url", "https://github.com/eltersouza/goekin-skills/pull/11").stdout)
+            self.assertModel(data["text"], "Pedido de mudança já aberto")
 
             proj = make_project(
                 tmp_path / "com-um",
@@ -187,52 +225,52 @@ class FalasTest(unittest.TestCase):
                 draft(
                     proj, base=[
                         "--title", "Trocar Postgres por outro banco", "--issue", "GOE-13",
-                        "--context", "c", "--decision", "d", "--alternatives", "a", "--consequences", "q",
-                        "--supersedes", "1", "--date", "2026-11-28",
+                        "--context", "c", "--decision", "d", "--alternatives", "MySQL, descartado pelo custo.",
+                        "--consequences", "q", "--supersedes", "1", "--date", "2026-11-28",
                     ]
                 ).stdout
             )
-            self.assertEqual(data["text"], self.model("Registro que substitui outro"))
+            self.assertModel(data["text"], "Registro que substitui outro")
 
-            data = json.loads(draft(empty, base=["--title", "T", "--issue", "GOE-1"]).stdout)
-            self.assertEqual(data["text"], self.model("Faltam dados"))
-            missing = run_adr(
-                "draft", "--project-dir", str(empty), "--json", "--title", "T", "--issue", "GOE-1"
-            )
+            missing = run_adr("draft", "--project-dir", str(empty), "--json", "--title", "T", "--issue", "GOE-1")
             self.assertEqual(missing.returncode, 1)
+            self.assertModel(json.loads(missing.stdout)["text"], "Faltam dados")
+
+            vazia = draft(empty, "--alternatives", "N/A")
+            self.assertEqual(vazia.returncode, 1)
+            self.assertModel(json.loads(vazia.stdout)["text"], "Alternativas vazias")
 
             sem_motivo = draft(empty, "--alternatives", "Nenhuma alternativa.")
             self.assertEqual(sem_motivo.returncode, 1)
-            self.assertEqual(json.loads(sem_motivo.stdout)["text"], self.model("Alternativa sem motivo"))
+            self.assertModel(json.loads(sem_motivo.stdout)["text"], "Alternativa sem motivo")
+
+            quebra = draft(empty, "--title", "Usar Postgres\n- Status: Accepted")
+            self.assertEqual(quebra.returncode, 1)
+            self.assertModel(json.loads(quebra.stdout)["text"], "Campo com quebra de linha")
+
+            cred = draft(empty, "--pr-url", "https://u:SYNTHETICpw42@github.com/o/r/pull/1")
+            self.assertEqual(cred.returncode, 1)
+            self.assertModel(json.loads(cred.stdout)["text"], "Link do pedido de mudança com credencial")
 
             dup = draft(proj)
             self.assertEqual(dup.returncode, 2)
-            self.assertEqual(json.loads(dup.stdout)["text"], self.model("Título repetido"))
+            self.assertModel(json.loads(dup.stdout)["text"], "Título repetido")
 
             leak = draft(empty, "--context", f"token={SECRET}")
-            # --context repetido: o último vale
-            self.assertEqual(json.loads(leak.stdout)["text"], self.model("Segredo no texto"))
+            self.assertModel(json.loads(leak.stdout)["text"], "Segredo no texto")
 
-            ok = make_project(
-                tmp_path / "ok",
-                {
-                    "0001-a.md": adr_text("0001", "A"),
-                    "0002-b.md": adr_text("0002", "B"),
-                },
-            )
-            self.assertEqual(json.loads(check_cmd(ok).stdout)["text"], self.model("Conferência em ordem"))
+            ok = make_project(tmp_path / "ok", {"0001-a.md": adr_text("0001", "A"), "0002-b.md": adr_text("0002", "B")})
+            self.assertModel(json.loads(check_cmd(ok).stdout)["text"], "Conferência em ordem")
 
-            bad = make_project(
-                tmp_path / "bad", {"0001-sem-issue.md": adr_text("0001", "Sem issue", issue="")}
-            )
-            self.assertEqual(json.loads(check_cmd(bad).stdout)["text"], self.model("Conferência com problemas"))
+            bad = make_project(tmp_path / "bad", {"0001-sem-issue.md": adr_text("0001", "Sem issue", issue="")})
+            self.assertModel(json.loads(check_cmd(bad).stdout)["text"], "Conferência com problemas")
 
             lines = adr_text("0001", "Com segredo").splitlines()
             lines.insert(6, f"Usamos {SECRET} aqui.")
             sec = make_project(tmp_path / "sec", {"0001-com-segredo.md": "\n".join(lines) + "\n"})
-            self.assertEqual(json.loads(check_cmd(sec).stdout)["text"], self.model("Conferência com segredo"))
+            self.assertModel(json.loads(check_cmd(sec).stdout)["text"], "Conferência com segredo")
 
-            self.assertEqual(json.loads(check_cmd(empty).stdout)["text"], self.model("Ainda sem registros"))
+            self.assertModel(json.loads(check_cmd(empty).stdout)["text"], "Ainda sem registros")
 
     def test_saida_real_segue_a_explain(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -244,9 +282,9 @@ class FalasTest(unittest.TestCase):
             ]
         for text in outputs:
             self.assertIsNone(JARGON.search(text), text)
-            parts = [s for s in re.split(r"(?<=\.)\s+", text) if s.strip()]
+            parts = [s for s in re.split(r"(?<=\.)\s+", " ".join(text.split())) if s.strip()]
             self.assertTrue(2 <= len(parts) <= 5, text)
-            self.assertTrue(parts[-1].startswith(("Peça ", "Revise ", "Pode repetir ")), text)
+            self.assertIn(parts[-1], FINAL_TEXTS, text)
             self.assertNotRegex(text.lower(), r"fa[cç]a o merge|mergeie|marque como conclu")
 
 
@@ -497,7 +535,11 @@ class DraftTest(unittest.TestCase):
                 "A chave fica em GOEKIN_API_KEY, lida da variável de ambiente; a senha vem do cofre; o token de acesso dura 1 hora.",
                 "--context", "Hoje usamos docs/adr e password: $SENHA em exemplo.",
             )
-        self.assertEqual(result.returncode, 0, result.stdout)
+        if adr.IS_FALLBACK:
+            # O fallback não tem exceção de placeholder: recusa mais, para o lado seguro.
+            self.assertEqual(json.loads(result.stdout)["error"], "segredo_no_texto")
+        else:
+            self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_titulo_repetido_e_recusado(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -795,7 +837,8 @@ class CheckTest(unittest.TestCase):
         data = json.loads(result.stdout)
         self.assertEqual(data["findings"][0]["kind"], "segredo")
         self.assertEqual(sorted(f["line"] for f in data["findings"] if f["kind"] == "segredo"), [9, 10])
-        self.assertIn("trocar a chave primeiro", data["text"])
+        self.assertIn("Depois de trocar a chave", data["text"])
+        self.assertEqual(data["final_action_id"], "rotate_key")
         self.assertIn("só apagar não resolve", data["text"])
         self.assertIn("issue", [f["kind"] for f in data["findings"]])
 
@@ -804,7 +847,11 @@ class CheckTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             proj = make_project(Path(tmp) / "p", {"0001-a.md": adr_text("0001", "A", extra=extra)})
             data = json.loads(check_cmd(proj).stdout)
-        self.assertTrue(data["ok"], data)
+        if adr.IS_FALLBACK:
+            # O fallback não tem exceção de placeholder: acusa mais, para o lado seguro.
+            self.assertEqual({f["kind"] for f in data["findings"]}, {"segredo"}, data)
+        else:
+            self.assertTrue(data["ok"], data)
 
     def test_conferencia_nao_grava_nem_chama_git(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
