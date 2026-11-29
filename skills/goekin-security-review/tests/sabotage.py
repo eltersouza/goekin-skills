@@ -215,7 +215,8 @@ def build() -> list[Sabotage]:
         _off("A-plan-critical", "no plano, crítica depois do pedido esperando", '    "vulnerabilidade_critica": 1,',
              '    "vulnerabilidade_critica": 3,'),
         _off("A-plan-nosort", "plano sem ordenar", PLAN_SORT, PLAN_SORT.replace("candidates.sort(", "sorted(candidates, ")),
-        _off("A-findings-nosort", "achados sem ordenar antes do corte", FIND_SORT, "    findings = list(found.items)"),
+        _off("A-findings-nosort", "achados na ordem inversa antes do corte", FIND_SORT,
+             "    findings = list(reversed(found.items))"),
         # Contagem por severidade, sem nota, e o corte de 40
         _off("Q-max-400", "limite de achados vira 400", "MAX_FINDINGS = 40", "MAX_FINDINGS = 400"),
         _off("Q-max-10", "limite de achados vira 10", "MAX_FINDINGS = 40", "MAX_FINDINGS = 10"),
@@ -382,7 +383,7 @@ def build() -> list[Sabotage]:
         _off("X-live-ok", "regra do máximo ok desligada", 'LIVE_OK = re.compile(r"\\bm[aá]ximo', 'LIVE_OK = re.compile(r"NUNCA\\bm[aá]ximo', CHECK),
         _off("X-live-raw", "regra do máximo ok não lê o texto cru",
              "    bad.extend(sentence for sentence in sentences(text) if LIVE_OK.search(sentence))\n", "", CHECK),
-        _off("X-numeric", "regra da nota desligada", 'NUMERIC_SCORE = re.compile(\n    r"', 'NUMERIC_SCORE = re.compile(\n    r"NUNCA', CHECK),
+        _off("X-numeric", "regra da nota desligada", " or NUMERIC_SCORE.search(sentence):", ":", CHECK),
         _off("X-real-key", "regra da chave real desligada", 'REAL_KEY = re.compile(\n    r"', 'REAL_KEY = re.compile(\n    r"NUNCA', CHECK),
         _off("X-count-phrase", "falas sem a contagem passam", "        if not COUNT_PHRASE.search(speech):", "        if False:", CHECK),
         _off("X-identity", "check_skill não confere o carregador", "    if REFERENCE_LOADER.is_file() and REFERENCE_LOADER.read_bytes() != LOADER.read_bytes():",

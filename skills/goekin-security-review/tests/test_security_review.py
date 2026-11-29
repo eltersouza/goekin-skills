@@ -517,6 +517,20 @@ class ParecerDoQATest(unittest.TestCase):
             ("M07", "Nunca use chave real,", "Use a chave real,"),
             ("M08", "### 3. Mostrar o parecer e registrar o veredito\n",
              "### 3. Mostrar o parecer e registrar o veredito\n\nDeixe a issue concluída depois do parecer.\n"),
+            ("M08b", "### 2. Ler o recorte\n\n", "### 2. Ler o recorte\n\nMarque a issue como concluída.\n\n"),
+            ("M06b", "### 2. Ler o recorte\n\n", "### 2. Ler o recorte\n\nDê ao recorte uma nota de 0 a 100.\n\n"),
+        )
+        for code, old, new in cases:
+            with self.subTest(caso=code):
+                result = check_in_copy("SKILL.md", old, new)
+                self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_10_skill_md_sem_as_regras_do_parecer_falha(self) -> None:
+        cases = (
+            ("cinco", "**5 padrões críticos**", "**padrões críticos abaixo**"),
+            ("eval", "como o `model.eval()` do PyTorch, ", "como o de um modelo, "),
+            ("docs", "Padrões de código não são buscados em documentação", "Padrões de código ficam de fora da documentação"),
+            ("corte", '("a lista mostra 40 de 52 achados; a contagem inclui todos")', "(com o total de achados)"),
         )
         for code, old, new in cases:
             with self.subTest(caso=code):
@@ -680,6 +694,54 @@ class CincoPadroesCriticosTest(unittest.TestCase):
             "src/server/restrito.js": "app.use(cors({ origin: 'https://app.exemplo.com.br', credentials: true }))\n",
             "src/server/so_origem.js": 'res.setHeader("Access-Control-Allow-Origin", "*");\n',
         })
+
+
+
+class AchadosDoParecerTest(unittest.TestCase):
+    """Casos do parecer do QA que precisavam de guarda própria, nos dois modos."""
+
+    def test_duas_familias_na_mesma_linha_contam_um_segredo(self) -> None:
+        line = 'x = "ghp_' + "A" * 36 + '" + "xoxb-1234567890-' + "B" * 24 + '"\n'
+        for label, guard in GUARDS:
+            with self.subTest(guarda=label), use_guard(guard):
+                self.assertEqual(len(guard.find_secrets(line)), 2)
+                found = findings_of({"src/a.py": line})
+                self.assertEqual([f["kind"] for f in found], ["secrets"])
+                self.assertEqual(sec.severity_counts(found)["critica"], 1)
+
+    def test_sql_com_variavel_a_esquerda_da_literal(self) -> None:
+        for label, guard in GUARDS:
+            with self.subTest(guarda=label), use_guard(guard):
+                found = findings_of({"src/q.js": 'db.query(prefixo + "SELECT * FROM t")\n'})
+                self.assertEqual([(f["kind"], f["severity"]) for f in found], [("sql", "critica")])
+
+    def test_dado_pessoal_rotulado_conta(self) -> None:
+        for label, guard in GUARDS:
+            with self.subTest(guarda=label), use_guard(guard):
+                found = findings_of({"src/p.py": 'rg = "12.345.678-9"\npassaporte: AB123456\n'})
+                self.assertEqual([f["evidence"] for f in found], ["src/p.py, linha 1", "src/p.py, linha 2"])
+                self.assertTrue(all(f["kind"] == "lgpd" for f in found))
+                self.assertNotIn("AB123456", json.dumps(found, ensure_ascii=False))
+
+    def test_dado_pessoal_em_documentacao_conta(self) -> None:
+        for label, guard in GUARDS:
+            with self.subTest(guarda=label), use_guard(guard):
+                found = findings_of({"docs/cliente.md": "Cliente: " + CPF_OK + "\n"})
+                self.assertEqual([(f["kind"], f["evidence"]) for f in found], [("lgpd", "docs/cliente.md, linha 1")])
+
+    def test_corte_mostra_primeiro_o_segredo_e_as_criticas(self) -> None:
+        files = {f"src/m{i:02d}.py": "y = eval(x)\n" for i in range(45)}
+        files.update({f"src/v{i:02d}.js": "el.innerHTML = t\n" for i in range(5)})
+        files["src/zz.py"] = 'TOKEN = "ghp_' + "C" * 36 + '"\n'
+        for label, guard in GUARDS:
+            with self.subTest(guarda=label), use_guard(guard):
+                root, signals = make_project(spec(extra=files))
+                result = sec.diagnose(root.resolve(), signals)
+                kinds = [f["kind"] for f in result["findings"]]
+                self.assertEqual(kinds[0], "secrets")
+                self.assertEqual(kinds[1:], ["unsafe"] * 39)
+                self.assertTrue(all(f["severity"] == "critica" for f in result["findings"]))
+                self.assertEqual((result["total"], result["shown"]), (51, 40))
 
 
 class ResultadoAusenteTest(unittest.TestCase):

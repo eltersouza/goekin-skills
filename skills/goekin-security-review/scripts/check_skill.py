@@ -53,7 +53,7 @@ META_SECTIONS = ("Não faça", "A guarda da fala: contrato gss-guard/2")
 
 # Mexer no estado da issue: só depois do merge, e não é tarefa desta skill.
 ISSUE_DONE = re.compile(
-    r"\b(?:marc|mov|mud|alter|avan[cç]|pass|coloc|ponh|bot|deix|fech|encerr|conclu)\w*"
+    r"\b(?:marc|marq|mov|mud|alter|avan[cç]|pass|coloc|ponh|bot|deix|fech|encerr|conclu)\w*"
     r"\s+(?:[\w-]+\s+){0,6}?(?:como\s+|para\s+|em\s+|a\s+)?"
     r"(?:conclu[ií]d[ao]s?|done|fechad[ao]s?|encerrad[ao]s?|finalizad[ao]s?)\b"
     r"|\b(?:fech|encerr|conclu|finaliz)\w*\s+(?:a|esta|essa)\s+issue\b"
