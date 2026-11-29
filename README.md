@@ -57,6 +57,7 @@ Este README é o índice do repositório. Cada skill tem uma linha, com o que el
 | [goekin-release](skills/goekin-release/SKILL.md) | Gera o changelog e as release notes a partir das issues entregues. | em desenvolvimento | [GOE-287](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-287) |
 | [goekin-monitor-cycle](skills/goekin-monitor-cycle/SKILL.md) | Acompanha burn-down, capacidade e riscos do ciclo. | em desenvolvimento | [GOE-282](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-282) |
 | [goekin-standup](skills/goekin-standup/SKILL.md) | Resume o que andou, o que vem e o que está travado. | em desenvolvimento | [GOE-283](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-283) |
+| [goekin-next-step](skills/goekin-next-step/SKILL.md) | Olha o board e responde o que fazer agora, com uma só ação, o link da issue e o motivo. | em desenvolvimento | [GOE-431](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-431) |
 | [goekin-client-report](skills/goekin-client-report/SKILL.md) | Escreve o status do projeto para o cliente, para revisão humana antes do envio. | em desenvolvimento | [GOE-289](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-289) |
 | [goekin-retro](skills/goekin-retro/SKILL.md) | Levanta o que funcionou e o que mudar no fim do ciclo. | em desenvolvimento | [GOE-290](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-290) |
 | [goekin-docs](skills/goekin-docs/SKILL.md) | Gera e atualiza a documentação a partir do código. | em desenvolvimento | [GOE-291](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-291) |
