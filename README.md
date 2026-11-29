@@ -67,6 +67,7 @@ Este README é o índice do repositório. Cada skill tem uma linha, com o que el
 | [goekin-client-report](skills/goekin-client-report/SKILL.md) | Escreve o status do projeto para o cliente, para revisão humana antes do envio. | em desenvolvimento | [GOE-289](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-289) |
 | [goekin-retro](skills/goekin-retro/SKILL.md) | Levanta o que funcionou e o que mudar no fim do ciclo. | em desenvolvimento | [GOE-290](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-290) |
 | [goekin-docs](skills/goekin-docs/SKILL.md) | Gera e atualiza a documentação a partir do código. | em desenvolvimento | [GOE-291](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-291) |
+| [goekin-architecture-decision](skills/goekin-architecture-decision/SKILL.md) | Registra decisões de arquitetura (ADR) no repositório, por pedido de mudança, ligadas às issues. | em desenvolvimento | [GOE-433](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-433) |
 
 ## Princípios que valem para todas as skills
 
