@@ -1,306 +1,347 @@
-#!/usr/bin/env python3
-"""Carrega o contrato gss-guard/1 da goekin-guardrails, por nome, com fallback local.
+"""Carregador de referência do contrato gss-guard/2, com fallback local.
 
-A goekin-guardrails é a fonte do contrato (skills/goekin-guardrails/scripts/
-gss_guard.py). Esta skill não copia aquele arquivo: procura pelo nome e
-confere ``CONTRACT == "gss-guard/1"``. Se não achar, usa o ``fallback`` abaixo,
-com os mesmos nomes e formatos e **mais** restritivo: redige mais, nunca menos,
-e as formas de sugerir merge são mais largas.
+Cada skill consumidora copia este arquivo para ``scripts/gss_guard_loader.py``
+(é o único trecho copiado; o ``gss_guard.py`` nunca é copiado). Uso:
+
+    from gss_guard_loader import get_guard
+    guard, is_fallback = get_guard(Path(__file__).resolve().parents[2])
+
+Regras (testadas em goekin-guardrails/tests/test_loader.py):
+
+- ``load_gss_guard`` nunca derruba a skill: qualquer erro ao importar cai no
+  fallback (``try/except Exception``).
+- Recusa contrato antigo ou estranho pelo nome, pela versão
+  (``MIN_CONTRACT_VERSION``), pela lista mínima de famílias
+  (``REQUIRED_FAMILY_IDS``), pela lista fechada de ações (tem de ser igual a
+  ``REQUIRED_FINAL_ACTIONS``, nem mais nem menos) e pela API mínima.
+- O fallback redige **pelo menos** tudo o que o módulo real redige (mesmas 17
+  famílias e uma rede genérica a mais), usa a mesma lista fechada de ações com
+  os mesmos textos e trata toda forma de merge como sugestão, sem exceção por
+  negação. O teste de equivalência prova isso num corpus compartilhado.
 """
 
 from __future__ import annotations
 
+import enum
 import importlib.util
 import re
 import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, ModuleType, SimpleNamespace
 
-CONTRACT = "gss-guard/1"
-FALLBACK_WARNING = "gss-guard/1 não encontrado; usando fallback local"
-REQUIRED_API = (
-    "find_secrets",
-    "has_secret",
-    "redact",
-    "find_merge_suggestions",
-    "check_speech",
-    "split_sentences",
-    "GO_ACTION",
-    "SECRET_FAMILIES",
-    "MERGE_SYNONYMS",
+EXPECTED_CONTRACT_NAME = "gss-guard"
+MIN_CONTRACT_VERSION = 2
+REQUIRED_FAMILY_IDS = (
+    "private_key", "jwt", "slack_token", "openai_project_key", "openai_key", "github_pat",
+    "github_token", "stripe_secret_key", "stripe_restricted_key", "webhook_secret", "goekin_key",
+    "supabase_secret", "aws_access_key", "bearer_token", "url_password", "public_env_secret",
+    "password_assignment",
 )
-DEFAULT_SKILLS_ROOT = Path(__file__).resolve().parents[2]
+REQUIRED_FINAL_ACTIONS = (
+    "review_and_go", "fix", "ask_ok_move_to_todo", "ask_ok_create_backlog_issue", "rotate_key", "wait",
+)
+REQUIRED_API = (
+    "CONTRACT", "CONTRACT_NAME", "CONTRACT_VERSION", "FAMILY_IDS", "FinalAction", "FINAL_ACTION_TEMPLATES",
+    "find_secrets", "has_secret", "redact", "compose_speech", "final_action_text", "final_action_of",
+    "allowed_final_actions", "check_speech", "find_merge_suggestions", "lint_document", "SpeechError",
+)
+FALLBACK_WARNING = "gss-guard/2 não encontrado ou incompatível; usando fallback local"
 
 
-def _load_from(path: Path):
-    name = f"_gss_guard_{abs(hash(str(path)))}"
+def contract_problem(module: object) -> str | None:
+    """Por que o módulo não serve (texto curto), ou None se serve."""
+    missing = [name for name in REQUIRED_API if not hasattr(module, name)]
+    if missing:
+        return "API incompleta: " + ", ".join(missing)
+    if getattr(module, "CONTRACT_NAME", None) != EXPECTED_CONTRACT_NAME:
+        return "nome de contrato diferente"
+    version = getattr(module, "CONTRACT_VERSION", 0)
+    if not isinstance(version, int) or version < MIN_CONTRACT_VERSION:
+        return f"versão antiga do contrato: {version!r}"
+    if getattr(module, "CONTRACT", None) != f"{EXPECTED_CONTRACT_NAME}/{version}":
+        return "CONTRACT não confere com nome e versão"
+    absent = [fid for fid in REQUIRED_FAMILY_IDS if fid not in tuple(module.FAMILY_IDS)]
+    if absent:
+        return "faltam famílias: " + ", ".join(absent)
+    actions = tuple(action.value for action in module.FinalAction)
+    if sorted(actions) != sorted(REQUIRED_FINAL_ACTIONS) or set(module.FINAL_ACTION_TEMPLATES) != set(module.FinalAction):
+        return "a lista de ações finais não é a lista fechada do contrato"
+    return None
+
+
+def _load_from(path: Path) -> ModuleType | None:
+    name = "_gss_guard_contract"  # nome próprio: não pisa num "gss_guard" já importado
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
+    previous = sys.modules.get(name)
     sys.modules[name] = module  # dataclasses precisam do módulo registrado
     try:
         spec.loader.exec_module(module)
-    except Exception:  # noqa: BLE001 - módulo quebrado vale como ausente
-        sys.modules.pop(name, None)
-        return None
+    except BaseException:
+        if previous is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = previous
+        raise
     return module
 
 
-def load_gss_guard(skills_root: Path | None = None):
-    """Devolve o módulo gss-guard/1 da goekin-guardrails, ou None (aí vale o fallback)."""
-    root = skills_root or DEFAULT_SKILLS_ROOT
-    path = root / "goekin-guardrails" / "scripts" / "gss_guard.py"
-    if not path.is_file():
+def load_gss_guard(skills_root: Path) -> ModuleType | None:
+    """O módulo gss-guard/2 da goekin-guardrails, ou None (aí vale o fallback). Nunca levanta."""
+    try:
+        path = Path(skills_root) / "goekin-guardrails" / "scripts" / "gss_guard.py"
+        if not path.is_file():
+            return None
+        module = _load_from(path)
+        if module is None or contract_problem(module) is not None:
+            return None
+        return module
+    except Exception:  # erro de importação, sintaxe, atributo: cai no fallback
         return None
-    module = _load_from(path)
-    if module is None or getattr(module, "CONTRACT", "") != CONTRACT:
-        return None
-    if not all(hasattr(module, name) for name in REQUIRED_API):
-        return None
-    return module
 
 
 # ---------------------------------------------------------------------------
-# Fallback local: mesmos nomes e formatos do gss-guard/1, mais restritivo.
+# Fallback local: mais restritivo, nunca menos.
 # ---------------------------------------------------------------------------
 
-REDACTION_FORMAT = "[REDACTED:{family}]"
-GO_ACTION = "revise e dê o GO"
-GO_ACTION_RE = re.compile(r"(?i)\brevise\s+e\s+d[êe]\s+o\s+GO\b")
-PLACEHOLDER_HINTS = (
-    "example", "placeholder", "changeme", "your_", "xxx", "todo", "fake", "dummy",
-    "sample", "<", "$", "process.env", "os.environ", "getenv",
+_REDACTION = "[REDACTED:{family}]"
+_FAMILIES = (
+    ("private_key", "chave privada", r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?"),
+    ("jwt", "token JWT", r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}"),
+    ("slack_token", "token do Slack", r"\bxox[a-z]-[A-Za-z0-9-]{8,}"),
+    ("openai_project_key", "chave de projeto da OpenAI", r"\bsk-proj-[A-Za-z0-9_-]{16,}"),
+    ("openai_key", "chave da OpenAI", r"\bsk-[A-Za-z0-9_-]{16,}"),
+    ("github_pat", "token pessoal do GitHub", r"\bgithub_pat_[A-Za-z0-9_]{16,}"),
+    ("github_token", "token do GitHub", r"\bgh[a-z]_[A-Za-z0-9]{16,}"),
+    ("stripe_secret_key", "chave secreta da Stripe", r"\bsk_[a-z]+_[A-Za-z0-9]{12,}"),
+    ("stripe_restricted_key", "chave restrita da Stripe", r"\brk_[a-z]+_[A-Za-z0-9]{12,}"),
+    ("webhook_secret", "segredo de webhook", r"\bwhsec_[A-Za-z0-9]{12,}"),
+    ("goekin_key", "chave do GoEkin", r"\bgk_[A-Za-z0-9]{12,}"),
+    ("supabase_secret", "segredo do Supabase", r"\bsb_secret_[A-Za-z0-9_-]{12,}"),
+    ("aws_access_key", "chave da AWS", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    ("bearer_token", "token de acesso (Bearer)", r"(?i)\bbearer\s+(?P<v>[A-Za-z0-9._~+/=-]{8,})"),
+    ("url_password", "senha dentro de um endereço", r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@'\"]*:(?P<v>[^\s'\"]+)@[^\s@'\"/:?#]+"),
+    (
+        "public_env_secret",
+        "chave secreta numa variável pública",
+        r"\b(?:[A-Z0-9]+_)*(?:PUBLIC|VITE|REACT_APP|GATSBY)_[A-Z0-9_]*(?:SECRET|PRIVATE|SERVICE_ROLE|PASSWORD|TOKEN)[A-Z0-9_]*\b"
+        r"(?:\s*[:=]\s*['\"]?(?P<v>[^\s'\"#]+))?",
+    ),
+    (
+        "password_assignment",
+        "valor de senha ou token",
+        r"(?i)\b(?:[A-Za-z0-9]+_)*(?:api[_-]?key|secret|private[_-]?key|service[_-]?role|access[_-]?key|key|token|password|passwd|pwd|senha)"
+        r"(?:[_-]?key)?\b\s*[:=]\s*(?:['\"](?P<v>[^'\"\s]{4,})['\"]|(?P<v2>[^\s'\"#,;]{4,}))",
+    ),
+    # Rede genérica: qualquer sequência longa com letra e dígito.
+    ("generic_token", "valor com cara de chave", r"\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}\b"),
 )
+_FAMILY_RES = tuple((fid, label, re.compile(rx)) for fid, label, rx in _FAMILIES)
 
 
 @dataclass(frozen=True)
-class SecretFamily:
-    id: str
-    label: str
-    pattern: re.Pattern[str]
-    ignore_placeholders: bool = False
-
-
-@dataclass(frozen=True)
-class SecretHit:
+class _Hit:
     family: str
     label: str
     line: int
     start: int
     end: int
+    confidence: str = "high"
 
 
-@dataclass(frozen=True)
-class MergeSynonym:
-    id: str
-    lang: str
-    pattern: re.Pattern[str]
-
-
-@dataclass(frozen=True)
-class MergeHit:
-    synonym: str
-    phrase: str
-    sentence: int
-
-
-@dataclass(frozen=True)
-class SpeechProblem:
-    code: str
-    detail: str
-
-
-def _fam(fid: str, label: str, regex: str, *, ignore_placeholders: bool = False) -> SecretFamily:
-    return SecretFamily(fid, label, re.compile(regex), ignore_placeholders)
-
-
-# Mesmos ids do gss-guard/1, com prefixos mais largos e mínimos menores.
-SECRET_FAMILIES: tuple[SecretFamily, ...] = (
-    _fam("private_key", "chave privada", r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?"),
-    _fam("jwt", "token JWT", r"\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]{2,}"),
-    _fam("slack_token", "token do Slack", r"\bxox[a-z]-[\w-]{6,}"),
-    _fam("openai_project_key", "chave de projeto da OpenAI", r"\bsk-proj-[\w-]{8,}"),
-    _fam("openai_key", "chave da OpenAI", r"\bsk-(?!proj-)[\w-]{12,}"),
-    _fam("github_pat", "token pessoal do GitHub", r"\bgithub_pat_\w{8,}"),
-    _fam("github_token", "token do GitHub", r"\bgh[a-z]_\w{12,}"),
-    _fam("stripe_secret_key", "chave secreta da Stripe", r"\bsk_[a-z]+_\w{8,}"),
-    _fam("stripe_restricted_key", "chave restrita da Stripe", r"\brk_[a-z]+_\w{8,}"),
-    _fam("webhook_secret", "segredo de webhook", r"\bwhsec_\w{8,}"),
-    _fam("goekin_key", "chave do GoEkin", r"\bgk_\w{8,}"),
-    _fam("supabase_secret", "segredo do Supabase", r"\bsb_secret_[\w-]{8,}"),
-    _fam("aws_access_key", "chave da AWS", r"\bA[SK]IA[0-9A-Z]{12,}"),
-    _fam("bearer_token", "token de acesso (Bearer)", r"(?i)\bbearer\s+(?P<v>[^\s'\"<>]{8,})"),
-    _fam("url_password", "senha dentro de um endereço", r"\b[A-Za-z][\w+.-]*://[^\s:/@'\"]+:(?P<v>[^\s@'\"]+)@"),
-    _fam(
-        "public_env_secret",
-        "chave secreta numa variável pública",
-        r"\b(?:NEXT_PUBLIC|NUXT_PUBLIC|EXPO_PUBLIC|VITE|REACT_APP|GATSBY|PUBLIC)_\w*(?:SECRET|PRIVATE|SERVICE_ROLE|PASSWORD|TOKEN)\w*"
-        r"(?:\s*[:=]\s*['\"]?(?P<v>[^\s'\"#]+))?",
-        ignore_placeholders=True,
-    ),
-    _fam(
-        "password_assignment",
-        "valor de senha ou token",
-        r"(?i)(?:api[_-]?key|secret|token|password|passwd|senha|access[_-]?key|auth)\w*\s*[:=]\s*['\"]?(?P<v>[^\s'\"#,;]{6,})",
-    ),
-    # Rede extra do fallback: qualquer sequência longa de letras, dígitos, _ ou -.
-    _fam("generic_token", "valor longo com cara de chave", r"(?<![\w-])[A-Za-z0-9_-]{20,}(?![\w-])"),
-)
-FAMILY_IDS = tuple(f.id for f in SECRET_FAMILIES)
-
-
-def looks_like_placeholder(text: str) -> bool:
-    lowered = text.lower()
-    return any(hint in lowered for hint in PLACEHOLDER_HINTS)
-
-
-def _value_span(match: re.Match[str]) -> tuple[int, int]:
-    if "v" in match.re.groupindex and match.group("v"):
-        return match.span("v")
+def _span(match: re.Match[str]) -> tuple[int, int]:
+    for group in ("v", "v2"):
+        if group in match.re.groupindex and match.group(group):
+            return match.span(group)
     return match.span(0)
 
 
-def _line_text(text: str, offset: int) -> str:
-    start = text.rfind("\n", 0, offset) + 1
-    end = text.find("\n", offset)
-    return text[start : end if end != -1 else len(text)]
-
-
-def find_secrets(text: str, *, skip_placeholders: bool = True) -> list[SecretHit]:
-    hits: list[SecretHit] = []
+def _find_secrets(text: str, *, skip_placeholders: bool = True) -> list[_Hit]:
+    # O fallback não pula placeholder nenhum: na dúvida, acusa.
+    hits: list[_Hit] = []
     taken: list[tuple[int, int]] = []
-    for family in SECRET_FAMILIES:
-        for match in family.pattern.finditer(text):
-            start, end = _value_span(match)
+    for fid, label, pattern in _FAMILY_RES:
+        for match in pattern.finditer(text):
+            start, end = _span(match)
             if start == end or text.startswith("[REDACTED:", start):
-                continue
-            if family.id == "generic_token" and text[max(0, start - 10) : start].endswith("[REDACTED:"):
-                continue
-            if skip_placeholders and not family.ignore_placeholders and looks_like_placeholder(_line_text(text, match.start())):
                 continue
             if any(start < t_end and t_start < end for t_start, t_end in taken):
                 continue
             taken.append((start, end))
-            hits.append(SecretHit(family.id, family.label, text.count("\n", 0, start) + 1, start, end))
+            hits.append(_Hit(fid, label, text.count("\n", 0, start) + 1, start, end))
     hits.sort(key=lambda hit: hit.start)
     return hits
 
 
-def has_secret(text: str, *, skip_placeholders: bool = True) -> bool:
-    return bool(find_secrets(text, skip_placeholders=skip_placeholders))
-
-
-def redact(text: str) -> str:
+def _redact(text: str) -> str:
     out = text
-    for hit in sorted(find_secrets(text, skip_placeholders=False), key=lambda h: h.start, reverse=True):
-        out = out[: hit.start] + REDACTION_FORMAT.format(family=hit.family) + out[hit.end :]
+    for hit in sorted(_find_secrets(text), key=lambda h: h.start, reverse=True):
+        out = out[: hit.start] + _REDACTION.format(family=hit.family) + out[hit.end :]
     return out
 
 
-def _syn(sid: str, lang: str, regex: str) -> MergeSynonym:
-    return MergeSynonym(sid, lang, re.compile(regex, re.IGNORECASE))
+class FinalAction(str, enum.Enum):
+    REVIEW_AND_GO = "review_and_go"
+    FIX = "fix"
+    ASK_OK_MOVE_TO_TODO = "ask_ok_move_to_todo"
+    ASK_OK_CREATE_BACKLOG_ISSUE = "ask_ok_create_backlog_issue"
+    ROTATE_KEY = "rotate_key"
+    WAIT = "wait"
 
 
-_MAIN = r"(?:main|master|trunk|produç\w*|producao|base|ramo\s+principal|branch\s+principal)"
-
-# Mesmos ids do gss-guard/1, com formas mais largas (sem exigir objeto).
-MERGE_SYNONYMS: tuple[MergeSynonym, ...] = (
-    _syn("merge", "pt/en", r"\bmerg\w*"),
-    _syn("mesclar", "pt", r"\bmescl\w*"),
-    _syn("integrar", "pt", r"\bintegr(?!aç|ac)(?:ar|e|em|a|am|ou|ad\w*|ando|amos|aremos)\b"),
-    _syn("juntar", "pt", r"\bjunt(?:ar|e|em|a|am|ou|ado|ada|ando|amos|aremos)\b"),
-    _syn("entrar_no_projeto", "pt", r"\bentr\w*\s+(?:\w+\s+){0,2}?(?:no|ao|para\s+o|pro)\s+projeto\b"),
-    _syn("entrar_na_main", "pt", rf"\bentr\w*\s+(?:\w+\s+){{0,2}}?(?:na|no|em)\s+{_MAIN}\b"),
-    _syn("autorizar_a_entrada", "pt", r"\b(?:autoriz|liber|permit|aprov)\w*\s+(?:\w+\s+){0,3}?entrada\b"),
-    _syn("subir_para_a_main", "pt", rf"\bsub(?:ir|a|am|e|em|iu|indo|imos)\s+(?:\w+\s+){{0,5}}?{_MAIN}\b"),
-    _syn("colocar_na_main", "pt", rf"\b(?:colo(?:c|qu)|bot|ponh|p[ôo]r)\w*\s+(?:\w+\s+){{0,3}}?(?:na|no|em)\s+(?:{_MAIN}|ar)\b"),
-    _syn("aprovar_e_publicar", "pt", r"\baprov\w*\s+(?:\w+\s+){0,3}?e\s+publi\w*"),
-    _syn("publicar", "pt", r"\bpubli(?:car|que|quem|ca|cam|cou|cando|camos)\b"),
-    _syn("deploy", "pt/en", r"\bdeploy\w*"),
-    _syn("land", "en", r"\bland(?:s|ed)?\b|\blanding\b(?!\s+page)"),
-    _syn("ship", "en", r"\bship(?:s|ped|ping)?\b"),
-    _syn("squash", "pt/en", r"\bsquash\w*"),
-    _syn("rebase_and_merge", "en", r"\brebase\w*"),
-    _syn("integrate", "en", r"\bintegrat\w*"),
-    _syn("push_to_main", "pt/en", r"\bpush\w*"),
-    _syn("approve_and_publish", "en", r"\bapprov\w*\s+(?:\w+\s+){0,3}?(?:and|e)\s+(?:publish|release|ship|deploy)\w*"),
-    _syn("accept_the_pr", "pt/en", r"\b(?:aceit|accept)\w*\s+(?:o\s+|a\s+|the\s+)?(?:PR|pull\s+request|proposta|merge\s+request|MR)\b"),
+FINAL_ACTION_TEMPLATES = MappingProxyType(
+    {
+        FinalAction.REVIEW_AND_GO: "Revise e dê o GO, se estiver de acordo.",
+        FinalAction.FIX: "Peça para corrigir o que foi apontado e repetir a verificação.",
+        FinalAction.ASK_OK_MOVE_TO_TODO: "Me dê o ok para mover a issue para Todo, se concordar.",
+        FinalAction.ASK_OK_CREATE_BACKLOG_ISSUE: "Me dê o ok para criar a issue em Backlog, sem período de trabalho, se concordar.",
+        FinalAction.ROTATE_KEY: "Peça para trocar a chave exposta e repetir a verificação.",
+        FinalAction.WAIT: "Espere o que está pendente acontecer e repita a verificação depois.",
+    }
 )
-SYNONYM_IDS = tuple(s.id for s in MERGE_SYNONYMS)
-
-NEGATIONS = re.compile(r"\b(?:não|nao|nunca|jamais|nem|sem|never|not|don't|dont|do\s+not|without|no)\b", re.IGNORECASE)
-_CLAUSE_SPLIT = re.compile(r"[.!?;:,\n]|\s(?:e|mas|porém|and|but|then|depois)\s", re.IGNORECASE)
+_BLOCKED = frozenset({FinalAction.FIX, FinalAction.ROTATE_KEY})
+_GO_RE = re.compile(r"(?i)\brevise\s+e\s+d[êe]\s+o\s+GO\b")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
-NEGATION_WINDOW_WORDS = 4
+_INLINE_CODE = re.compile(r"`[^`\n]*`")
+# Sem exceção por negação: qualquer forma conta (mais restritivo que o módulo).
+_MERGE_RE = re.compile(
+    r"\bmerg|\bmescl|\bintegr\w*\s+(?:[\w-]+\s+){0,3}?(?:mudan|altera|corre|branch|ramo|pr\b|pull|proposta|c[óo]digo|feature|vers|main|master|trunk|produ|base|projeto)"
+    r"|\bjunt\w*\s+(?:[\w-]+\s+){0,3}?(?:mudan|altera|corre|branch|ramo|pr\b|pull|proposta|c[óo]digo|feature|vers|main|master|trunk|produ|base|projeto)"
+    r"|\bentr\w*\s+(?:\w+\s+)?(?:no|na|em)\s+(?:projeto|main|master|trunk|ramo|branch|base|produ)"
+    r"|\b(?:autoriz|liber|permit)\w*\s+(?:\w+\s+){0,2}?entrada|\bsub\w*\s+(?:[\w-]+\s+){0,4}?(?:main|master|trunk|produ|ramo\s+principal|branch\s+principal|base)\b"
+    r"|\b(?:colo[cq]|bot)\w*\s+(?:\w+\s+){0,3}?(?:na|no|em)\s+(?:main|master|trunk|produ|ar\b|base|ramo|branch)"
+    r"|\baprov\w*\s+(?:\w+\s+){0,3}?e\s+publi|\bpubli\w*\s+(?:[\w-]+\s+){0,3}?(?:mudan|altera|corre|branch|ramo|pr\b|pull|proposta|c[óo]digo|feature|vers|em\s+produ)"
+    r"|\bdeploy|\bland(?:s|ed|ing)?\b|\bship|\bsquash|\brebase|\bintegrat|\bpush\w*\s+(?:\w+\s+){0,3}?(?:to|into|na|no|para\s+a|pra)\s+(?:main|master|trunk|produ|base|ramo|branch)"
+    r"|\bapprov\w*\s+(?:\w+\s+){0,3}?and\s+(?:publish|release|ship|deploy)|\b(?:aceit|accept)\w*\s+(?:o\s+|a\s+|the\s+)?(?:pr\b|pull|proposta)"
+    r"|\breleas|\blan[çc]\w*\s+(?:[\w-]+\s+){0,3}?(?:mudan|altera|corre|branch|ramo|pr\b|pull|proposta|c[óo]digo|feature|vers|release)"
+    r"|\b(?:fech|close)\w*\s+(?:o\s+|a\s+|the\s+)?(?:pr\b|pull|proposta)"
+    r"|\b(?:lev|mand|mov|envi)\w*\s+(?:\w+\s+){0,3}?(?:para\s+a|para\s+o|pra|pra\s+a|à|ao|na|no)\s+(?:main|master|trunk|produ|base|ramo\s+principal|branch\s+principal)"
+    r"|\bincorpor|\b(?:ok|aval|sinal\s+verde)\s+(?:\w+\s+){0,2}?para\s+(?:entrar|subir|seguir)"
+    r"|\bliber\w*\s+(?:\w+\s+){0,3}?(?:para|pra|em)\s+(?:a\s+)?(?:produ|main)",
+    re.IGNORECASE,
+)
 
 
-def split_sentences(text: str) -> list[str]:
-    return [part.strip() for part in _SENTENCE_SPLIT.split(text) if part and part.strip()]
+def _normalize(text: str) -> str:
+    return re.sub(r"[\u00ad\u200b-\u200f\u2060\ufeff]", "", unicodedata.normalize("NFKC", text))
 
 
-def _negated(sentence: str, start: int) -> bool:
-    clause = _CLAUSE_SPLIT.split(sentence[:start])[-1]
-    return bool(NEGATIONS.search(" ".join(clause.split()[-NEGATION_WINDOW_WORDS:])))
+def _split(text: str) -> list[str]:
+    return [p.strip() for p in _SENTENCE_SPLIT.split(text) if p and p.strip()]
 
 
-def find_merge_suggestions(text: str) -> list[MergeHit]:
-    hits: list[MergeHit] = []
-    for index, sentence in enumerate(split_sentences(text)):
-        for synonym in MERGE_SYNONYMS:
-            for match in synonym.pattern.finditer(sentence):
-                if not _negated(sentence, match.start()):
-                    hits.append(MergeHit(synonym.id, match.group(0), index))
-    return hits
+def _find_merge(text: str) -> list[SimpleNamespace]:
+    return [
+        SimpleNamespace(synonym="fallback", phrase=m.group(0), sentence=i)
+        for i, sentence in enumerate(_split(_normalize(text)))
+        for m in _MERGE_RE.finditer(sentence)
+    ]
 
 
-def check_speech(text: str, *, has_pr: bool, blocked: bool = False) -> list[SpeechProblem]:
-    problems = [SpeechProblem("merge_suggestion", f"{h.synonym}: {h.phrase!r}") for h in find_merge_suggestions(text)]
-    sentences = split_sentences(text)
-    last = sentences[-1] if sentences else ""
+def _lint_document(text: str) -> list[SimpleNamespace]:
+    # Mesmos trechos pulados que o módulo (código, aspas, "Não faça", gss-lint:off),
+    # senão não daria para documentar a proibição; o resto conta sem exceção por negação.
+    text = re.sub(r"<!--\s*gss-lint:off\s*-->.*?(?:<!--\s*gss-lint:on\s*-->|\Z)", "\n", text, flags=re.DOTALL)
+    text = re.sub(r"```.*?```", "\n", text, flags=re.DOTALL)
+    kept, skipping = [], False
+    for line in text.splitlines():
+        heading = re.match(r"^#{1,6}\s+(.*)$", line)
+        if heading:
+            skipping = heading.group(1).strip().lower().startswith(("não faça", "nao faça", "nao faca"))
+            continue
+        if not (skipping and re.match(r"^\s*(?:[-*+]|\d+[.)])\s", line)):
+            kept.append(line)
+    prose = _INLINE_CODE.sub(" ", "\n".join(kept))
+    prose = re.sub(r"\"[^\"\n]*\"|“[^”\n]*”", " ", prose)
+    return _find_merge(prose)
+
+
+class _SpeechError(ValueError):
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(f"{code}: {detail}")
+        self.code = code
+        self.detail = detail
+
+
+def _allowed(*, has_pr: bool, blocked: bool) -> frozenset:
     if blocked:
-        if GO_ACTION_RE.search(last):
-            problems.append(SpeechProblem("go_while_blocked", "com bloqueio, a última frase é a correção, não o GO"))
-    elif has_pr and not GO_ACTION_RE.search(last):
-        problems.append(SpeechProblem("missing_go_action", f"com PR, a última frase precisa ser {GO_ACTION!r}"))
+        return _BLOCKED
+    if has_pr:
+        return frozenset({FinalAction.REVIEW_AND_GO})
+    return frozenset(FinalAction) - {FinalAction.REVIEW_AND_GO}
+
+
+def _final_action_text(action: FinalAction) -> str:
+    if not isinstance(action, FinalAction):
+        raise TypeError("a ação final precisa ser um membro de FinalAction, nunca texto livre")
+    return FINAL_ACTION_TEMPLATES[action]
+
+
+def _final_action_of(text: str) -> FinalAction | None:
+    sentences = _split(text)
+    if not sentences:
+        return None
+    last = " ".join(_normalize(sentences[-1]).split())
+    return next((a for a, t in FINAL_ACTION_TEMPLATES.items() if t == last), None)
+
+
+def _compose_speech(body, action: FinalAction, *, has_pr: bool, blocked: bool) -> str:
+    template = _final_action_text(action)
+    if action not in _allowed(has_pr=has_pr, blocked=blocked):
+        raise _SpeechError("go_while_blocked" if blocked else "action_not_allowed", action.value)
+    joined = "\n".join(_redact(str(line)) for line in body)
+    if _GO_RE.search(_normalize(joined)):
+        raise _SpeechError("go_while_blocked" if blocked else "action_not_allowed", "GO fora do texto fixo")
+    if _find_merge(_INLINE_CODE.sub(" ", joined)):
+        raise _SpeechError("merge_suggestion", "fallback")
+    return (joined + "\n\n" if joined.strip() else "") + template
+
+
+def _check_speech(text: str, *, has_pr: bool, blocked: bool = False) -> list[SimpleNamespace]:
+    problems = [SimpleNamespace(code="merge_suggestion", detail="fallback") for _ in _find_merge(_INLINE_CODE.sub(" ", text))]
+    action = _final_action_of(text)
+    if action is None:
+        problems.append(SimpleNamespace(code="unknown_final_action", detail="fallback"))
+    if blocked and _GO_RE.search(_normalize(text)):
+        problems.append(SimpleNamespace(code="go_while_blocked", detail="fallback"))
+    elif has_pr and not blocked and action is not FinalAction.REVIEW_AND_GO:
+        problems.append(SimpleNamespace(code="missing_go_action", detail="fallback"))
+    elif action is not None and action not in _allowed(has_pr=has_pr, blocked=blocked):
+        problems.append(SimpleNamespace(code="action_not_allowed", detail="fallback"))
     return problems
 
 
-fallback = SimpleNamespace(
-    CONTRACT=CONTRACT,
+FALLBACK = SimpleNamespace(
+    CONTRACT="gss-guard/2 (fallback)",
+    CONTRACT_NAME=EXPECTED_CONTRACT_NAME,
+    CONTRACT_VERSION=MIN_CONTRACT_VERSION,
     IS_FALLBACK=True,
-    REDACTION_FORMAT=REDACTION_FORMAT,
-    GO_ACTION=GO_ACTION,
-    GO_ACTION_RE=GO_ACTION_RE,
-    SECRET_FAMILIES=SECRET_FAMILIES,
-    FAMILY_IDS=FAMILY_IDS,
-    MERGE_SYNONYMS=MERGE_SYNONYMS,
-    SYNONYM_IDS=SYNONYM_IDS,
-    looks_like_placeholder=looks_like_placeholder,
-    find_secrets=find_secrets,
-    has_secret=has_secret,
-    redact=redact,
-    split_sentences=split_sentences,
-    find_merge_suggestions=find_merge_suggestions,
-    check_speech=check_speech,
+    REDACTION_FORMAT=_REDACTION,
+    FAMILY_IDS=tuple(fid for fid, _l, _r in _FAMILIES),
+    FinalAction=FinalAction,
+    FINAL_ACTION_TEMPLATES=FINAL_ACTION_TEMPLATES,
+    SpeechError=_SpeechError,
+    find_secrets=_find_secrets,
+    has_secret=lambda text, *, skip_placeholders=True: bool(_find_secrets(text)),
+    redact=_redact,
+    compose_speech=_compose_speech,
+    final_action_text=_final_action_text,
+    final_action_of=_final_action_of,
+    allowed_final_actions=_allowed,
+    check_speech=_check_speech,
+    find_merge_suggestions=_find_merge,
+    lint_document=_lint_document,
+    split_sentences=_split,
 )
 
 
-class _Guard:
-    """O contrato da guardrails quando existe; senão o fallback, com aviso único."""
-
-    def __init__(self, skills_root: Path | None = None) -> None:
-        module = load_gss_guard(skills_root)
-        self.module = module if module is not None else fallback
-        self.is_fallback = module is None
-        self._warned = False
-
-    def warn_once(self, stream=None) -> None:
-        if self.is_fallback and not self._warned:
-            print(FALLBACK_WARNING, file=stream or sys.stderr)
-            self._warned = True
-
-
-def get_guard(skills_root: Path | None = None) -> _Guard:
-    return _Guard(skills_root)
+def get_guard(skills_root: Path) -> tuple[object, bool]:
+    """(módulo real ou FALLBACK, True se for o fallback)."""
+    module = load_gss_guard(skills_root)
+    if module is None:
+        return FALLBACK, True
+    return module, False

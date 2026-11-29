@@ -2,9 +2,11 @@
 """Indica a próxima ação no board, uma só, com o motivo.
 
 Só lê o retrato em JSON e escreve no stdout. Não grava arquivo, não
-chama git nem gh, e não move issue por conta própria. A fala passa pela
-guarda do contrato gss-guard/1: com o pedido de mudança esperando o GO, a
-última frase é "revise e dê o GO"; com bloqueio, é a correção.
+chama git nem gh, e não move issue por conta própria. A fala sai do
+contrato gss-guard/2: o corpo é um modelo fixo e a última frase é um texto
+fixo da lista fechada de ações (FinalAction), montado por compose_speech.
+Só o pedido de mudança pronto e livre termina em review_and_go; com trava, a
+última frase é fix; nunca o GO.
 """
 
 from __future__ import annotations
@@ -13,15 +15,19 @@ import argparse
 import json
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gss_guard_loader import get_guard  # noqa: E402  (contrato gss-guard/1, com fallback)
+from gss_guard_loader import FALLBACK_WARNING, get_guard  # noqa: E402  (gss-guard/2, com fallback)
 
-GUARD = get_guard()
-GO_CLOSING = "Revise e dê o GO no pedido de mudança, se concordar"
+SKILLS_ROOT = Path(__file__).resolve().parents[2]
+GUARD, IS_FALLBACK = get_guard(SKILLS_ROOT)
+A = GUARD.FinalAction
 MAX_CITED = 120
+# O GO só aparece no texto fixo de review_and_go; título com GO não é citado.
+GO_WORD = re.compile(r"\bgo\b", re.IGNORECASE)
 SAFE_URL = re.compile(r"^https?://[^\s@]+$")
 SAFE_ID = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+$")
 
@@ -63,32 +69,59 @@ ACTIONS = (
 )
 
 
-# (tem pedido de mudança na fala, bloqueado): só o pedido pronto e livre pede o GO.
-# Nos outros ramos o GO não aparece: a última frase é a próxima ação ou a correção.
-SPEECH_RULES = {
-    "ask_authorization": (True, False),
-    "unblock_review": (True, True),
-    "wait_review": (True, True),
+# Próxima ação no board -> (ação final da lista fechada, has_pr, blocked).
+# has_pr: há pedido de mudança pronto para o GO. Só ask_authorization tem.
+# Com trava, a ação final é fix (nunca o GO). O nome do membro é resolvido na
+# hora, em GUARD.FinalAction, para valer com o módulo e com o fallback.
+FINAL_ACTIONS: dict[str, tuple[str, bool, bool]] = {
+    "ask_authorization": ("REVIEW_AND_GO", True, False),
+    "unblock_review": ("FIX", True, True),
+    "continue": ("WAIT", False, False),
+    "unblock": ("FIX", False, True),
+    "start": ("WAIT", False, False),
+    "wait_review": ("WAIT", False, False),
+    "ask_to_move": ("ASK_OK_MOVE_TO_TODO", False, False),
+    "nothing": ("ASK_OK_CREATE_BACKLOG_ISSUE", False, False),
 }
 
 
-def speech_rule(action: str) -> tuple[bool, bool]:
-    return SPEECH_RULES.get(action, (False, True))
+# O que o próximo passo é, em palavras simples (parte fixa do corpo).
+STEPS = {
+    "ask_authorization": "revisar o pedido de mudança da",
+    "unblock_review": "destravar o pedido de mudança da",
+    "continue": "continuar a",
+    "unblock": "destravar a",
+    "start": "começar a",
+    "wait_review": "acompanhar a revisão da",
+    "ask_to_move": "trazer do Backlog a",
+}
+
+
+@dataclass(frozen=True)
+class Speech:
+    final_action: Any  # membro de GUARD.FinalAction, nunca texto
+    has_pr: bool
+    blocked: bool
+
+
+def speech_rule(action: str) -> Speech:
+    name, has_pr, blocked = FINAL_ACTIONS[action]
+    return Speech(getattr(A, name), has_pr, blocked)
 
 
 def redact(text: str) -> str:
-    """Redação de segredos pelo contrato gss-guard/1 (ou pelo fallback, que redige mais)."""
-    return GUARD.module.redact(text)
+    """Redação de segredos pelo contrato gss-guard/2 (ou pelo fallback, que redige mais)."""
+    return GUARD.redact(text)
 
 
 def cite(text: Any) -> str:
-    """Texto do board pronto para a fala: uma linha, sem segredo, curto e sem sugerir merge."""
+    """Texto do board pronto para a fala: uma linha, sem segredo, curto, sem o GO e sem sugerir merge."""
     one_line = " ".join(redact(str(text or "")).split())
     if len(one_line) > MAX_CITED:
         one_line = one_line[: MAX_CITED - 1].rstrip() + "…"
     if not re.sub(r"\[REDACTED:[a-z_]+\]", "", one_line).strip(" .,;:"):
         return ""
-    if GUARD.module.find_merge_suggestions(one_line):
+    if GUARD.find_merge_suggestions(one_line) or GO_WORD.search(one_line):
         return ""
     return re.sub(r"\.\s+", ", ", one_line.rstrip("."))
 
@@ -100,7 +133,7 @@ def safe_id(value: Any) -> str:
 
 def safe_url(value: Any) -> str | None:
     url = str(value or "").strip()
-    if not url or not SAFE_URL.match(url) or GUARD.module.has_secret(url, skip_placeholders=False):
+    if not url or not SAFE_URL.match(url) or GUARD.has_secret(url, skip_placeholders=False):
         return None
     return url
 
@@ -281,7 +314,7 @@ def decide(board: dict[str, Any]) -> dict[str, Any]:
         "issue": None,
         "url": None,
         "reason": "não há item no board para indicar agora",
-        "text": format_text("nothing", None, None, "não há item no board para indicar agora"),
+        "title": "",
     }
 
 
@@ -295,47 +328,25 @@ def build(action: str, issue: dict[str, Any], reason: str) -> dict[str, Any]:
         "url": url,
         "reason": reason,
         "title": title,
-        "text": format_text(action, ident, url, reason, title),
     }
 
 
-def format_text(
-    action: str,
-    ident: str | None,
-    url: str | None,
-    reason: str,
-    title: str = "",
-) -> str:
-    label = f"{ident}: {title}" if ident and title else (ident or "")
+def body_of(action: str, ident: str | None, url: str | None, reason: str, title: str = "") -> list[str]:
+    """O corpo da fala: um modelo fixo, igual para toda ação. Sem a frase final."""
+    if action == "nothing":
+        return ["Não há item no board para indicar agora."]
+    label = f"{ident} ({title})" if title else (ident or "issue indicada")
+    parts = [f"Próximo passo: {STEPS[action]} {label}.", f"Motivo: {reason}."]
+    if url:
+        parts.append(f"Link: `{url}`.")
+    return [" ".join(parts)]
 
-    def close(next_action: str) -> str:
-        return f"{next_action}: {url}" if url else f"{next_action}."
 
-    if action == "continue":
-        return f"A {label} já está em andamento. Motivo: {reason}. " + close("Continue nela")
-    if action == "unblock":
-        return f"A {label} não pode seguir agora. Motivo: {reason}. " + close("Fale com quem pode liberar essa trava")
-    if action == "ask_authorization":
-        return f"A revisão da {label} já está pronta. Motivo: {reason}. " + close(GO_CLOSING)
-    if action == "unblock_review":
-        return (
-            f"A revisão da {label} está pronta, mas o pedido de mudança está travado. Motivo: {reason}. "
-            + close("Peça para resolver essa trava; a autorização fica para depois")
-        )
-    if action == "start":
-        return f"A {label} é o próximo item. Motivo: {reason}. " + close("Comece por ela")
-    if action == "wait_review":
-        return f"A {label} está em revisão. Motivo: {reason}. " + close("Acompanhe essa revisão")
-    if action == "ask_to_move":
-        return (
-            f"O período atual não tem item a fazer. A {label} é a de maior prioridade no Backlog. "
-            + close("Peça o ok dela para mover essa issue para a fazer; mover para a fazer é decisão dela")
-        )
-    return (
-        "Não há item no board para indicar agora. "
-        "Se precisar de uma issue nova, peça o ok da pessoa e crie só em Backlog, "
-        "sem período de trabalho."
-    )
+def format_text(result: dict[str, Any]) -> str:
+    """A fala pronta: corpo + o texto fixo da ação final (compose_speech do contrato)."""
+    rule = speech_rule(result["action"])
+    body = body_of(result["action"], result["issue"], result["url"], result["reason"], result.get("title", ""))
+    return GUARD.compose_speech(body, rule.final_action, has_pr=rule.has_pr, blocked=rule.blocked)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -360,10 +371,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     result = decide(load_board(args.board))
-    GUARD.warn_once()
-    has_pr, blocked = speech_rule(result["action"])
-    problems = GUARD.module.check_speech(result["text"], has_pr=has_pr, blocked=blocked)
-    if problems or GUARD.module.has_secret(result["text"], skip_placeholders=False):
+    if IS_FALLBACK:
+        print(FALLBACK_WARNING, file=sys.stderr)
+    rule = speech_rule(result["action"])
+    try:
+        text = format_text(result)
+    except (TypeError, ValueError) as exc:
+        code = getattr(exc, "code", type(exc).__name__)
+        fail(f"A indicação quebrou a guarda ({code}) e não foi impressa.")
+    problems = GUARD.check_speech(text, has_pr=rule.has_pr, blocked=rule.blocked)
+    if problems or GUARD.has_secret(text, skip_placeholders=False):
         codes = ", ".join(sorted({p.code for p in problems})) or "segredo"
         fail(f"A indicação quebrou a guarda ({codes}) e não foi impressa.")
     if args.as_json:
@@ -372,11 +389,13 @@ def main(argv: list[str] | None = None) -> int:
             "issue": result["issue"],
             "url": result["url"],
             "reason": result["reason"],
-            "text": result["text"],
+            "final_action_id": rule.final_action.value,
+            "final_action": GUARD.final_action_text(rule.final_action),
+            "text": text,
         }
         print(json.dumps(payload, ensure_ascii=False))
     else:
-        print(result["text"])
+        print(text)
     return 0
 
 

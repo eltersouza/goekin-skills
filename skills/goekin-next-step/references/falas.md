@@ -1,37 +1,59 @@
 # Falas da goekin-next-step
 
-Siga o contrato da [`goekin-explain`](../../goekin-explain/SKILL.md): duas a cinco frases curtas, a última é a próxima ação, sem jargão. Se a explain ainda não estiver neste checkout, mantenha o mesmo contrato. Não use "merge", "PR", "CI", "ciclo" ou "deploy". Diga "pedido de mudança", "autorização", "GO", "revisão", "período atual", "a fazer" e "em andamento".
+Siga o contrato da [`goekin-explain`](../../goekin-explain/SKILL.md): duas a cinco frases curtas, a última é a próxima ação, sem jargão. Não use `merge`, `PR`, `CI`, `ciclo` ou `deploy`. Diga "pedido de mudança", "autorização", "GO", "revisão", "período atual", "a fazer" e "em andamento".
 
-Nunca exponha chave, token ou dado pessoal. Todas as falas passam na guarda do contrato `gss-guard/1`: nenhuma sugere juntar a mudança ao projeto, marcar a issue como concluída, criar issue sem o ok ou mover para a fazer sem pedir à pessoa. Só a fala do pedido de mudança pronto termina com "Revise e dê o GO"; com bloqueio, a última frase é a correção.
+Nunca exponha chave, token ou dado pessoal. Todas as falas seguem o contrato `gss-guard/2`: o corpo é o modelo fixo abaixo e a última frase é, palavra por palavra, um texto fixo da lista fechada de ações (`FinalAction`). O `advise.py` monta a fala com `compose_speech`; ninguém escreve a última frase à mão. Cada título diz a próxima ação no board e a ação final da lista, entre parênteses. Os exemplos usam a GOE-10 ("corrigir o login") e a trava GOE-9, e são exatamente a saída do script.
 
-## Continuar o que já está em andamento
+## Pedir o GO no pedido de mudança (ask_authorization → review_and_go)
 
-A GOE-10 já está em andamento: corrigir o login. Continue nela: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+Próximo passo: revisar o pedido de mudança da GOE-10 (corrigir o login). Motivo: a revisão já está pronta e espera a sua autorização. Link: `https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10`.
 
-## Destravar o que está em andamento
+Revise e dê o GO, se estiver de acordo.
 
-A GOE-10 está em andamento, mas espera a GOE-9. Fale com quem pode liberar essa trava: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+## Pedido de mudança pronto, mas travado (unblock_review → fix)
 
-## Pedir o GO no pedido de mudança
+Próximo passo: destravar o pedido de mudança da GOE-10 (corrigir o login). Motivo: a revisão está pronta, mas o pedido de mudança espera a GOE-9. Link: `https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10`.
 
-A revisão da GOE-10 já está pronta e o pedido de mudança espera a sua autorização. Revise e dê o GO no pedido de mudança, se concordar: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+Peça para corrigir o que foi apontado e repetir a verificação.
 
-## Pedido de mudança pronto, mas travado
+## Continuar o que já está em andamento (continue → wait)
 
-A revisão da GOE-10 está pronta, mas o pedido de mudança espera a GOE-9. Peça para resolver essa trava; a autorização fica para depois: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+Próximo passo: continuar a GOE-10 (corrigir o login). Motivo: ela já está em andamento. Link: `https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10`.
 
-## Começar o item a fazer
+Espere o que está pendente acontecer e repita a verificação depois.
 
-A GOE-10 é a de maior prioridade no período atual: corrigir o login. Comece por ela: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+## Destravar o que está em andamento (unblock → fix)
 
-## Acompanhar a revisão
+Próximo passo: destravar a GOE-10 (corrigir o login). Motivo: ela está em andamento, mas espera a GOE-9. Link: `https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10`.
 
-Não há outro item a fazer agora, e a GOE-10 está em revisão. Acompanhe essa revisão: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+Peça para corrigir o que foi apontado e repetir a verificação.
 
-## Pedir para mover do Backlog
+## Começar o item a fazer (start → wait)
 
-O período atual não tem item a fazer. A GOE-10 é a de maior prioridade no Backlog. Peça o ok dela para mover essa issue para a fazer; mover para a fazer é decisão dela: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+Próximo passo: começar a GOE-10 (corrigir o login). Motivo: é a de maior prioridade no período atual. Link: `https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10`.
 
-## Nada no board
+Espere o que está pendente acontecer e repita a verificação depois.
 
-Não há item no board para indicar agora. Se precisar de uma issue nova, peça o ok da pessoa e crie só em Backlog, sem período de trabalho.
+## Destravar o item a fazer (unblock → fix)
+
+Próximo passo: destravar a GOE-10 (corrigir o login). Motivo: ela está na fila, mas espera a GOE-9. Link: `https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10`.
+
+Peça para corrigir o que foi apontado e repetir a verificação.
+
+## Acompanhar a revisão (wait_review → wait)
+
+Próximo passo: acompanhar a revisão da GOE-10 (corrigir o login). Motivo: não há outro item a fazer agora. Link: `https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10`.
+
+Espere o que está pendente acontecer e repita a verificação depois.
+
+## Pedir para mover do Backlog (ask_to_move → ask_ok_move_to_todo)
+
+Próximo passo: trazer do Backlog a GOE-10 (corrigir o login). Motivo: é a de maior prioridade no Backlog e o período atual não tem item a fazer. Link: `https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10`.
+
+Me dê o ok para mover a issue para Todo, se concordar.
+
+## Nada no board (nothing → ask_ok_create_backlog_issue)
+
+Não há item no board para indicar agora.
+
+Me dê o ok para criar a issue em Backlog, sem período de trabalho, se concordar.
