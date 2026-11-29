@@ -22,6 +22,7 @@ Este README é o índice do repositório. Cada skill tem uma linha, com o que el
 | [goekin-install](skills/goekin-install/SKILL.md) | Instala, atualiza ou desinstala a GSS no projeto, escrevendo um bloco idempotente no `AGENTS.md` e no `CLAUDE.md`, sem apagar o que já existe e sem gravar chaves. | em desenvolvimento | [GOE-424](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-424) |
 | [goekin-explain](skills/goekin-explain/SKILL.md) | Traduz issue, proposta de mudança, veredito de teste e andamento do período de trabalho para linguagem leiga, em até 5 frases, e termina com uma única próxima ação. Outras skills se apoiam nela. | em desenvolvimento | [GOE-426](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-426) |
 | [goekin-guardrails](skills/goekin-guardrails/SKILL.md) | Antes do GO, checa segredo no código, proposta sem teste e mudança grande sem revisão, explica o bloqueio em linguagem simples e só recomenda — nunca faz o merge. É a fonte do contrato `gss-guard/2` (lista fechada de ações finais, segredos por família e lint de merge de melhor esforço) que as outras skills usam. | em desenvolvimento | [GOE-427](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-427) |
+| [goekin-onboarding](skills/goekin-onboarding/SKILL.md) | Guia o iniciante do pedido à primeira retrospectiva, em linguagem leiga, usando as skills do núcleo e os contratos da `goekin-install` e da `goekin-explain`. | em desenvolvimento | [GOE-425](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-425) |
 
 ### Entrada
 
