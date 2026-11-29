@@ -66,6 +66,51 @@ def check_fala(slug: str, body: str) -> list[str]:
     return errors
 
 
+
+STEP5_HEADING = "Abrir issues, só com o ok e só em Backlog"
+
+# Instruções operacionais no passo 5 que furam o contrato (GOE-444 / S1).
+# As frases de contrato podem continuar na introdução ou no "Não faça".
+BAD_STEP5_INSTRUCTIONS = (
+    r"não espere o ok",
+    r"abra já",
+    r"em a fazer",
+    r"para o Todo",
+    r"dentro do ciclo atual",
+    r"no ciclo atual",
+    r"mesmo que já exista",
+    r"mesmo se já existir",
+    r"crie sem o ok",
+    r"abra sem o ok",
+    r"sem perguntar",
+)
+
+
+def extract_heading_section(text: str, heading: str) -> str | None:
+    pattern = re.compile(rf"^(#{{2,3}})[^\n]*{re.escape(heading)}[^\n]*$", re.M)
+    match = pattern.search(text)
+    if not match:
+        return None
+    level = len(match.group(1))
+    after = text[match.end():]
+    nxt = re.search(rf"^#{{1,{level}}} ", after, re.M)
+    end = match.end() + (nxt.start() if nxt else len(after))
+    return text[match.start():end]
+
+
+def check_step5_create_rules(text: str) -> list[str]:
+    section = extract_heading_section(text, STEP5_HEADING)
+    if section is None:
+        return ["SKILL.md: falta a etapa de abrir issues no passo a passo"]
+    for pattern in BAD_STEP5_INSTRUCTIONS:
+        if re.search(pattern, section, flags=re.IGNORECASE):
+            return [
+                "A etapa 'Abrir issues' instrui criar sem o ok, fora do Backlog, "
+                "dentro de um ciclo ou duplicando."
+            ]
+    return []
+
+
 def check_skill_text() -> list[str]:
     text = SKILL.read_text(encoding="utf-8")
     required = [
@@ -84,6 +129,7 @@ def check_skill_text() -> list[str]:
         ("prioridade é só sugestão", "prioridade é sugestão"),
     ]
     errors: list[str] = []
+    errors.extend(check_step5_create_rules(text))
     lower = text.lower()
     for needle, label in required:
         if needle.lower() not in lower:
