@@ -41,6 +41,7 @@ BASE = [
     "--issue", "GOE-12",
     "--context", "Precisamos de um banco.",
     "--decision", "Usaremos Postgres.",
+    "--alternatives", "MySQL, descartado pelo custo de operação.",
     "--consequences", "O time precisa aprender RLS.",
     "--date", "2026-11-28",
 ]
@@ -158,7 +159,7 @@ class FalasTest(unittest.TestCase):
         _, _, rest = text.partition("## ")
         models = "## " + rest
         blocks = [b.strip() for b in re.split(r"^## .+$", models, flags=re.MULTILINE) if b.strip()]
-        self.assertGreaterEqual(len(blocks), 9)
+        self.assertGreaterEqual(len(blocks), 10)
         for block in blocks:
             self.assertIsNone(JARGON.search(block), block)
             parts = [s for s in re.split(r"(?<=\.)\s+", block) if s.strip()]
@@ -186,7 +187,7 @@ class FalasTest(unittest.TestCase):
                 draft(
                     proj, base=[
                         "--title", "Trocar Postgres por outro banco", "--issue", "GOE-13",
-                        "--context", "c", "--decision", "d", "--consequences", "q",
+                        "--context", "c", "--decision", "d", "--alternatives", "a", "--consequences", "q",
                         "--supersedes", "1", "--date", "2026-11-28",
                     ]
                 ).stdout
@@ -199,6 +200,10 @@ class FalasTest(unittest.TestCase):
                 "draft", "--project-dir", str(empty), "--json", "--title", "T", "--issue", "GOE-1"
             )
             self.assertEqual(missing.returncode, 1)
+
+            sem_motivo = draft(empty, "--alternatives", "Nenhuma alternativa.")
+            self.assertEqual(sem_motivo.returncode, 1)
+            self.assertEqual(json.loads(sem_motivo.stdout)["text"], self.model("Alternativa sem motivo"))
 
             dup = draft(proj)
             self.assertEqual(dup.returncode, 2)
@@ -326,15 +331,54 @@ class DraftTest(unittest.TestCase):
         self.assertLess(content.index("## Alternativas consideradas"), content.index("## Consequências"))
         self.assertIn("Precisamos de um banco.", content)
         self.assertEqual(data["issue"], {"id": "GOE-12", "url": ISSUE_URL})
-        self.assertIn("Nenhuma alternativa foi registrada.", content)
-        self.assertTrue(any("alternativas" in w.lower() for w in data["warnings"]))
+        self.assertIn("MySQL, descartado pelo custo de operação.", content)
+        self.assertNotIn("Nenhuma alternativa foi registrada", content)
 
-    def test_alternativas_informadas_entram_sem_aviso(self) -> None:
+    def test_alternativas_sao_obrigatorias_no_rascunho(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            data = json.loads(draft(make_project(Path(tmp) / "p"), "--alternatives", "MySQL, descartado pelo custo.").stdout)
-        self.assertIn("MySQL, descartado pelo custo.", data["content"])
-        self.assertNotIn("Nenhuma alternativa", data["content"])
-        self.assertFalse(any("alternativas" in w.lower() for w in data["warnings"]))
+            proj = make_project(Path(tmp) / "p")
+            for value in ("", "   "):
+                with self.subTest(value=value):
+                    result = draft(proj, "--alternatives", value)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    data = json.loads(result.stdout)
+                    self.assertEqual(data["missing"], ["alternatives"])
+                    self.assertNotIn("content", data)
+            sem = [x for x in BASE]
+            i = sem.index("--alternatives")
+            del sem[i : i + 2]
+            ausente = draft(proj, base=sem)
+            self.assertEqual(ausente.returncode, 1)
+            self.assertEqual(json.loads(ausente.stdout)["missing"], ["alternatives"])
+
+    def test_nenhuma_alternativa_so_com_motivo_na_mesma_frase(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = make_project(Path(tmp) / "p")
+            for value in (
+                "Nenhuma alternativa.",
+                "Nenhuma alternativa foi registrada.",
+                "nenhuma alternativa viável",
+                "Nenhuma alternativa. Porque o prazo é curto.",
+                "Redis foi descartado pelo custo. Nenhuma alternativa além dele.",
+            ):
+                with self.subTest(value=value):
+                    result = draft(proj, "--alternatives", value)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    data = json.loads(result.stdout)
+                    self.assertEqual(data["error"], "alternativa_sem_motivo")
+                    self.assertNotIn("content", data)
+            for value in (
+                "Nenhuma alternativa viável, porque o prazo não permite.",
+                "Nenhuma alternativa, pois a biblioteca é exigida pelo cliente.",
+                "Nenhuma alternativa serve, já que o provedor é único.",
+            ):
+                with self.subTest(value=value):
+                    result = draft(proj, "--alternatives", value)
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(value, json.loads(result.stdout)["content"])
+
+    def test_rascunho_nunca_poe_frase_automatica(self) -> None:
+        self.assertNotIn("Nenhuma alternativa foi registrada", SCRIPT.read_text(encoding="utf-8"))
 
     def test_issue_aceita_url_e_minusculas(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -387,7 +431,7 @@ class DraftTest(unittest.TestCase):
             self.assertIn(marker, result.stdout)
 
     def test_faltando_campo_pede_e_nao_inventa(self) -> None:
-        fields = {"title": "--title", "issue": "--issue", "context": "--context", "decision": "--decision", "consequences": "--consequences"}
+        fields = {"title": "--title", "issue": "--issue", "context": "--context", "decision": "--decision", "alternatives": "--alternatives", "consequences": "--consequences"}
         values = dict(zip(BASE[0::2], BASE[1::2]))
         with tempfile.TemporaryDirectory() as tmp:
             proj = make_project(Path(tmp) / "p")
@@ -548,6 +592,7 @@ class DraftTest(unittest.TestCase):
                         "issue": "GOE-5",
                         "context": "Picos de carga.",
                         "decision": "Usar uma fila.",
+                        "alternatives": "Chamar direto, descartado pelos picos.",
                         "consequences": "Mais uma peça para operar.",
                     }
                 ),
@@ -671,6 +716,31 @@ class CheckTest(unittest.TestCase):
                 with self.subTest(case=name):
                     kinds = self.kinds(make_project(Path(tmp) / name, adrs))
                     self.assertIn(expected[name], kinds, kinds)
+
+    def test_alternativas_vazias_ou_sem_motivo_falham_na_conferencia(self) -> None:
+        def with_alt(body: str) -> str:
+            return adr_text("0001", "A").replace("Texto de Alternativas consideradas.", body)
+
+        bad = {
+            "vazia": with_alt(""),
+            "so_espacos": with_alt("   "),
+            "frase_automatica": with_alt("Nenhuma alternativa foi registrada."),
+            "motivo_em_outra_frase": with_alt("Nenhuma alternativa. Porque o prazo é curto."),
+        }
+        good = {
+            "com_motivo": with_alt("Nenhuma alternativa viável, porque o prazo não permite."),
+            "lista": with_alt("- MySQL: descartado pelo custo.\n- SQLite: não aguenta a carga."),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in bad.items():
+                with self.subTest(case=name):
+                    data = json.loads(check_cmd(make_project(Path(tmp) / name, {"0001-a.md": text})).stdout)
+                    self.assertFalse(data["ok"])
+                    self.assertEqual([f["kind"] for f in data["findings"]], ["alternativas"])
+            for name, text in good.items():
+                with self.subTest(case=name):
+                    data = json.loads(check_cmd(make_project(Path(tmp) / name, {"0001-a.md": text})).stdout)
+                    self.assertTrue(data["ok"], data)
 
     def test_numero_e_titulo_duplicados(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

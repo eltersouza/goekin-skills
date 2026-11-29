@@ -16,7 +16,11 @@ Preparei o registro de decisão ADR-0002, ligado à issue GOE-13. Ele nasce como
 
 ## Faltam dados
 
-Faltam o contexto, a decisão e as consequências do registro de decisão. Não vou inventar esse texto, porque a decisão é da pessoa. Peça a ela que conte o que falta e rode de novo.
+Faltam o contexto, a decisão, as alternativas e as consequências do registro de decisão. Não vou inventar esse texto, porque a decisão é da pessoa. Peça a ela que conte o que falta e rode de novo.
+
+## Alternativa sem motivo
+
+Faltou o motivo de não haver alternativa. Um registro sem alternativas precisa dizer, na mesma frase, por que nenhuma serviu. Peça a ela que complete, por exemplo: nenhuma alternativa viável, porque o prazo não permite.
 
 ## Título repetido
 

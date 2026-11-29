@@ -45,12 +45,13 @@ STATUS_PT = {
     "Deprecated": "aposentada",
 }
 SECTIONS = ("Contexto", "Decisão", "Alternativas consideradas", "Consequências")
-REQUIRED_FIELDS = ("title", "issue", "context", "decision", "consequences")
+REQUIRED_FIELDS = ("title", "issue", "context", "decision", "alternatives", "consequences")
 FIELD_PT = {
     "title": "o título",
     "issue": "a issue",
     "context": "o contexto",
     "decision": "a decisão",
+    "alternatives": "as alternativas",
     "consequences": "as consequências",
 }
 SECRET_FIELD_PT = {
@@ -60,7 +61,10 @@ SECRET_FIELD_PT = {
     "alternatives": "alternativas",
     "consequences": "consequências",
 }
-NO_ALTERNATIVES = "Nenhuma alternativa foi registrada."
+NO_ALTERNATIVE_RE = re.compile(r"(?i)\bnenhuma\s+alternativa\b")
+REASON_RE = re.compile(
+    r"(?i)\b(porque|pois|j[aá] que|uma vez que|dado que|visto que|por causa d[eoa]s?)\b"
+)
 
 SECRET_PATTERNS = (
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
@@ -103,6 +107,25 @@ def slugify(title: str) -> str:
     return slug.strip("-")
 
 
+def split_sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
+
+
+def alternatives_problem(text: str) -> str | None:
+    """Devolve o problema das alternativas, ou None se estiverem boas.
+
+    Alternativas são obrigatórias. "Nenhuma alternativa" só vale com o
+    motivo na mesma frase (por exemplo, "Nenhuma alternativa viável, porque ...").
+    """
+    body = text.strip()
+    if not body:
+        return "vazia"
+    for sentence in split_sentences(body):
+        if NO_ALTERNATIVE_RE.search(sentence) and not REASON_RE.search(sentence):
+            return "sem_motivo"
+    return None
+
+
 def has_secret(text: str) -> bool:
     return any(p.search(text) for p in SECRET_PATTERNS)
 
@@ -125,6 +148,7 @@ def parse_adr(path: Path) -> dict[str, Any]:
         "title": None,
         "fields": {},
         "sections": [],
+        "section_bodies": {},
         "file_number": None,
         "file_slug": None,
     }
@@ -144,6 +168,10 @@ def parse_adr(path: Path) -> dict[str, Any]:
             continue
         if line.startswith("## "):
             info["sections"].append(line[3:].strip())
+            info["section_bodies"][line[3:].strip()] = []
+            continue
+        if info["sections"]:
+            info["section_bodies"][info["sections"][-1]].append(line)
     return info
 
 
@@ -204,7 +232,7 @@ def render_adr(
         "",
         "## Alternativas consideradas",
         "",
-        (alternatives or NO_ALTERNATIVES).strip(),
+        alternatives.strip(),
         "",
         "## Consequências",
         "",
@@ -290,6 +318,19 @@ def draft(args: argparse.Namespace) -> int:
                     f"Faltam {listed} do registro de decisão. "
                     "Não vou inventar esse texto, porque a decisão é da pessoa. "
                     "Peça a ela que conte o que falta e rode de novo."
+                ),
+            },
+            as_json,
+        )
+
+    if alternatives_problem(fields["alternatives"]) == "sem_motivo":
+        return fail(
+            {
+                "error": "alternativa_sem_motivo",
+                "text": (
+                    "Faltou o motivo de não haver alternativa. "
+                    "Um registro sem alternativas precisa dizer, na mesma frase, por que nenhuma serviu. "
+                    "Peça a ela que complete, por exemplo: nenhuma alternativa viável, porque o prazo não permite."
                 ),
             },
             as_json,
@@ -515,7 +556,7 @@ def draft(args: argparse.Namespace) -> int:
         related,
         fields["context"],
         fields["decision"],
-        fields.get("alternatives", ""),
+        fields["alternatives"],
         fields["consequences"],
     )
     index_line = f"- [ADR-{number}: {fields['title']}]({number}-{slug}.md): {status}"
@@ -538,8 +579,6 @@ def draft(args: argparse.Namespace) -> int:
             }
         )
     warnings = []
-    if not fields.get("alternatives"):
-        warnings.append("Sem alternativas registradas: pergunte à pessoa o que foi descartado.")
     if (adr_path / "README.md").is_file():
         warnings.append(f"Acrescente a linha do índice em {adr_dir}/README.md.")
     elif not adr_path.is_dir():
@@ -670,6 +709,21 @@ def check(args: argparse.Namespace) -> int:
         for section in SECTIONS:
             if section not in adr["sections"]:
                 findings.append(make_finding("modelo", name, f"Falta a seção `## {section}`."))
+        if "Alternativas consideradas" in adr["section_bodies"]:
+            body = "\n".join(adr["section_bodies"]["Alternativas consideradas"])
+            problem = alternatives_problem(body)
+            if problem == "vazia":
+                findings.append(
+                    make_finding("alternativas", name, "A seção de alternativas está vazia; ela é obrigatória.")
+                )
+            elif problem == "sem_motivo":
+                findings.append(
+                    make_finding(
+                        "alternativas",
+                        name,
+                        "\"Nenhuma alternativa\" precisa vir com o motivo na mesma frase.",
+                    )
+                )
         if adr["number"] and adr["title"]:
             key = slugify(adr["title"])
             if key in seen_titles:

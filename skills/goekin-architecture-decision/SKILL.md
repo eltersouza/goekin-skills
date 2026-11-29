@@ -40,7 +40,9 @@ O arquivo fica em `docs/adr/NNNN-titulo-em-minusculas.md`, com número de quatro
 
 O ciclo de vida do status: nasce `Proposed`; vira `Accepted` quando a pessoa decide; pode virar `Deprecated`; e vira `Superseded by ADR-NNNN` quando outro registro o substitui. Um registro aceito **não se reescreve**: quem muda de ideia escreve um novo, com `Substitui:`, e no antigo só a linha de status muda. Registro aceito não se apaga.
 
-Um registro **só nasce `Accepted` se a pessoa disse que a decisão está tomada** (`--person-ok`). Sem isso, nasce `Proposed`. Título repetido é recusado, e o texto **nunca é inventado**: faltando contexto, decisão ou consequências, o script pede e não preenche.
+Um registro **só nasce `Accepted` se a pessoa disse que a decisão está tomada** (`--person-ok`). Sem isso, nasce `Proposed`. Título repetido é recusado, e o texto **nunca é inventado**: faltando contexto, decisão, alternativas ou consequências, o script pede e não preenche.
+
+As **alternativas são obrigatórias**: o valor do registro está em mostrar o que foi descartado e por quê. Seção vazia ou faltando faz o `check` falhar. "Nenhuma alternativa" só vale com o motivo na mesma frase, por exemplo "Nenhuma alternativa viável, porque o prazo não permite".
 
 ## Passo a passo
 
@@ -66,7 +68,7 @@ python3 skills/goekin-architecture-decision/scripts/adr.py draft --project-dir /
   --alternatives "..." --consequences "..." [--supersedes 3] [--related 1,2] [--pr-url URL] [--json]
 ```
 
-O `draft` também não grava no projeto: devolve o número, o caminho, o nome do ramo `grok/`, o texto do registro, a linha do índice, o comentário para a issue e, se houver substituição, a edição da linha de status do registro antigo. Saída 0 é um rascunho válido. Saída 1 é entrada incompleta ou inválida (faltam campos, issue inválida, segredo no texto, aceite sem ok): trate como erro e pergunte, não invente. Saída 2 é conflito (título repetido, substituição inválida): mostre e peça a decisão da pessoa. Se houver segredo no texto, peça que tire o valor e, se ele for real, troque a chave primeiro; só apagar não resolve.
+O `draft` também não grava no projeto: devolve o número, o caminho, o nome do ramo `grok/`, o texto do registro, a linha do índice, o comentário para a issue e, se houver substituição, a edição da linha de status do registro antigo. Saída 0 é um rascunho válido. Saída 1 é entrada incompleta ou inválida (faltam campos, "nenhuma alternativa" sem motivo, issue inválida, segredo no texto, aceite sem ok): trate como erro e pergunte, não invente. Saída 2 é conflito (título repetido, substituição inválida): mostre e peça a decisão da pessoa. Se houver segredo no texto, peça que tire o valor e, se ele for real, troque a chave primeiro; só apagar não resolve.
 
 Mostre o texto e peça o ok da pessoa antes de criar qualquer arquivo. Modelos de fala em [`references/falas.md`](references/falas.md).
 
@@ -91,7 +93,8 @@ Se a decisão revelar trabalho novo, ofereça anotá-lo e **só com o ok da pess
 - Gravar o registro direto na principal, ou sem pedido de mudança.
 - Fazer o merge, sugerir o merge, mover a issue para concluída, ou chamar `git merge`, `git push` na principal ou `gh pr merge`.
 - Reescrever ou apagar um registro aceito; para mudar uma decisão, escreva um novo que a substitua.
-- Aceitar um registro por conta própria, ou inventar contexto, decisão ou consequências.
+- Aceitar um registro por conta própria, ou inventar contexto, decisão, alternativas ou consequências.
+- Deixar a seção de alternativas vazia, ou escrever "nenhuma alternativa" sem o motivo na mesma frase.
 - Criar issue sem o ok, fora do Backlog, dentro de um ciclo, ou duplicada.
 - Mover issue para a fazer, ou gravar em arquivo do projeto além do registro e das linhas de índice e de status descritas acima.
 - Usar chave real, falar com produção, ou pôr chave, token ou dado pessoal no texto do registro.

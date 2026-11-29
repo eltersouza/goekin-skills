@@ -143,6 +143,10 @@ def check() -> list[str]:
         errors.append("O SKILL.md precisa dizer que registro aceito não se reescreve; muda-se com um novo que o substitui.")
     if "--person-ok" not in plain or "só nasce `Accepted`" not in skill and "só nasce Accepted" not in plain:
         errors.append("O SKILL.md precisa dizer que o registro só nasce Accepted com o ok da pessoa.")
+    if "alternativas são obrigatórias" not in plain.lower() or "motivo na mesma frase" not in plain:
+        errors.append("O SKILL.md precisa dizer que as alternativas são obrigatórias e que 'nenhuma alternativa' só vale com o motivo na mesma frase.")
+    if "Nenhuma alternativa foi registrada" in skill:
+        errors.append("O SKILL.md não pode ter a frase automática de alternativa.")
     if "nunca é inventado" not in plain:
         errors.append("O SKILL.md precisa dizer que o texto nunca é inventado.")
     if "troque a chave primeiro" not in plain.lower() or "só apagar não resolve" not in plain:
