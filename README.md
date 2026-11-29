@@ -40,6 +40,7 @@ Este README é o índice do repositório. Cada skill tem uma linha, com o que el
 | [goekin-estimate](skills/goekin-estimate/SKILL.md) | Sugere a estimativa de cada issue, com a justificativa. | em desenvolvimento | [GOE-278](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-278) |
 | [goekin-refine-backlog](skills/goekin-refine-backlog/SKILL.md) | Revisa o backlog, completa o que falta nas issues e propõe a ordem. | em desenvolvimento | [GOE-279](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-279) |
 | [goekin-backlog-hygiene](skills/goekin-backlog-hygiene/SKILL.md) | Encontra duplicatas, issues paradas e órfãs. | em desenvolvimento | [GOE-280](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-280) |
+| [goekin-tech-debt](skills/goekin-tech-debt/SKILL.md) | Lê o código e as issues, aponta a dívida técnica e o risco de longo prazo em linguagem simples, e abre issues só em Backlog — sem duplicar — com o custo de adiar. | em desenvolvimento | [GOE-429](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-429) |
 | [goekin-plan-cycle](skills/goekin-plan-cycle/SKILL.md) | Propõe o próximo ciclo pela capacidade do time: o que cabe, o que fica de fora e por quê. Só aplica (ciclo e a fazer juntos) com ordem explícita, e registra o plano na descrição do ciclo. | em desenvolvimento | [GOE-281](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-281) |
 
 ### Execução
