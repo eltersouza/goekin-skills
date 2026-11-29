@@ -125,6 +125,10 @@ def check() -> list[str]:
         errors.append("O SKILL.md precisa da regra de terminar primeiro o que está mais perto do fim.")
     if "indicação, não um selo" not in plain:
         errors.append("O SKILL.md precisa dizer que o parecer é uma indicação, não um selo.")
+    if "contagem" not in plain or "severidade" not in plain:
+        errors.append("O SKILL.md precisa da contagem de achados por severidade no topo da saída.")
+    if "busca é por padrões" not in plain or "não garante que o projeto esteja livre" not in plain:
+        errors.append("O SKILL.md precisa da ressalva de que a busca é por padrões e não garante ausência de vulnerabilidades.")
     if "não verificado ao vivo" not in plain:
         errors.append("O SKILL.md precisa exigir a frase não verificado ao vivo.")
     if "segredo exposto" not in plain:

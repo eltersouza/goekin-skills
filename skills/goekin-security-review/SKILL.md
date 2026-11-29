@@ -30,7 +30,15 @@ Não use para autorizar a entrada no projeto, nem para fazer o merge. Não use c
 
 Cada achado traz severidade (`critica`, `alta`, `media` ou `baixa`), evidência e correção. A evidência de um segredo ou de um dado pessoal mostra **só o arquivo e a linha**, nunca o valor.
 
-O parecer é uma **indicação, não um selo**. Nada fica "ok" sem verificação real. O que não foi checado ao vivo (varredura de dependências e conversa com serviços) vem marcado com todas as letras como **não verificado ao vivo**, e o máximo nesses itens é "parcial".
+O parecer é uma **indicação, não um selo**. Não há escala numérica. No topo da saída aparece só a **contagem de achados por severidade** (por exemplo, "2 críticos, 1 alto, 3 médios"). Nada fica "ok" sem verificação real. O que não foi checado ao vivo (varredura de dependências e conversa com serviços) vem marcado com todas as letras como **não verificado ao vivo**, e o máximo nesses itens é "parcial".
+
+A busca é **por padrões** e **não garante que o projeto esteja livre de vulnerabilidades**. Além dos padrões já cobertos (eval, pickle.loads, shell=True, chamada insegura ao sistema, HTML sem filtro, certificado desligado), entram como críticos:
+
+- SQL montado por concatenação ou interpolação de string com entrada da pessoa (consulta parametrizada não entra);
+- migration do Supabase ou do Postgres que cria tabela sem habilitar RLS (CREATE TABLE sem `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`; tabela temporária ou com RLS habilitada não entra);
+- chave `service_role` ou outra chave secreta em código do cliente ou em variável pública (`NEXT_PUBLIC_*`, `VITE_*`, `EXPO_PUBLIC_*`; chave anon pública não entra);
+- rota de API que altera dados (POST, PUT, PATCH ou DELETE) sem nenhuma checagem de autenticação (rota com auth não entra);
+- CORS com `"*"` junto com credenciais (origem restrita, ou `"*"` sem credenciais, não entra).
 
 A ordem do plano:
 
@@ -63,7 +71,7 @@ A saída 0 é um parecer válido, inclusive com achados. A saída 1 é entrada i
 
 ### 3. Mostrar o parecer e registrar o veredito
 
-Fale o parecer (indicação, não um selo) e, para cada achado, a severidade, a evidência e a correção, em linguagem simples. Em dependências e em serviços, diga **não verificado ao vivo**. Modelos estão em [`references/falas.md`](references/falas.md).
+Fale o parecer (indicação, não um selo), a contagem por severidade no topo, e, para cada achado, a severidade, a evidência e a correção, em linguagem simples. Diga que a busca é por padrões e não garante que o projeto esteja livre de vulnerabilidades. Em dependências e em serviços, diga **não verificado ao vivo**. Modelos estão em [`references/falas.md`](references/falas.md).
 
 Registre o veredito num comentário assinado na issue ligada, **sem o valor** de nenhum segredo ou dado pessoal.
 
@@ -81,13 +89,14 @@ Para cada item aprovado: `save_issue` só em **Backlog**, sem período de trabal
 - Gravar no repositório que você está só lendo.
 - Usar chave real, falar com produção, ou expor chave, token ou dado pessoal.
 - Dar "ok" a dependências ou serviços sem verificação real, ou omitir **não verificado ao vivo**.
-- Apresentar o parecer como um selo de segurança.
+- Apresentar o parecer como um selo de segurança, ou devolver uma nota numérica.
+- Omitir a contagem por severidade ou a ressalva de que a busca é por padrões.
 - Copiar os arquivos da `goekin-guardrails` para esta pasta.
 
 ## Critérios de pronto
 
 - Cada achado tem severidade, evidência (arquivo e linha, nunca o valor) e correção sugerida.
 - Os achados só viram issue em Backlog com o ok da pessoa. A ação é sempre dela. Segredo exposto vem primeiro; depois, vulnerabilidade crítica; depois, o que está mais perto de terminar. A skill nunca sugere o merge.
-- O parecer é uma indicação, não um selo. O que não foi checado ao vivo vem marcado como **não verificado ao vivo**.
+- O parecer é uma indicação, não um selo. A saída mostra a contagem de achados por severidade e diz que a busca é por padrões e não garante que o projeto esteja livre de vulnerabilidades. O que não foi checado ao vivo vem marcado como **não verificado ao vivo**.
 - Nada nesta skill grava no projeto, usa chave real ou fala com produção.
 - A `goekin-workflow`, a `goekin-explain` e a `goekin-guardrails` são referenciadas pelo nome e pelo contrato, com fallback se ainda não estiverem no checkout.

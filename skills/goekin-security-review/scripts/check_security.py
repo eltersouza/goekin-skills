@@ -121,9 +121,12 @@ LGPD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 MAX_FILE_BYTES = 1_000_000
-MAX_FINDINGS = 20
+MAX_FINDINGS = 40
 INDICATION = "indicação, não um selo"
 LIVE_PHRASE = "não verificado ao vivo"
+PATTERN_DISCLAIMER = (
+    "A busca é por padrões e não garante que o projeto esteja livre de vulnerabilidades."
+)
 
 SEVERITY_RANK = {
     "segredo_exposto": 0,
@@ -257,10 +260,11 @@ def item_from_findings(
     item_id: str,
     title: str,
     findings: list[dict[str, Any]],
-    kind: str,
+    kind: str | tuple[str, ...],
     empty_why: str,
 ) -> dict[str, Any]:
-    hits = [f for f in findings if f["kind"] == kind]
+    kinds = (kind,) if isinstance(kind, str) else kind
+    hits = [f for f in findings if f["kind"] in kinds]
     if not hits:
         return {
             "id": item_id,
@@ -304,6 +308,371 @@ def check_services() -> dict[str, Any]:
         ),
         "how": "Se quiser uma verificação ao vivo, peça isso à parte, só com leitura e sem chave real.",
     }
+
+
+
+SQL_VERB = r"(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|MERGE)\b"
+SQL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "SQL interpolado em f-string",
+        re.compile(
+            rf"""f(['\"])(?:(?:\\\1|(?!\1).){{0,400}}){SQL_VERB}(?:(?:\\\1|(?!\1).){{0,400}})\{{\s*[^}}]+}}""",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "SQL interpolado em template",
+        re.compile(
+            rf"`[^`]{{0,400}}{SQL_VERB}[^`]{{0,400}}\$\{{",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "SQL montado por concatenação",
+        re.compile(
+            rf"""(['\"])(?:(?:\\\1|(?!\1).){{0,400}}){SQL_VERB}(?:(?:\\\1|(?!\1).){{0,200}})\1\s*\+"""
+            rf"""|\+\s*(['\"])(?:(?:\\\2|(?!\2).){{0,200}}){SQL_VERB}""",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "SQL montado com formatação",
+        re.compile(
+            rf"""(['\"])(?:(?:\\\1|(?!\1).){{0,400}}){SQL_VERB}(?:(?:\\\1|(?!\1).){{0,200}})\1\s*"""
+            r"""(?:%\s*(?![\s\)])|.format\s*\()""",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+CREATE_TABLE_RE = re.compile(
+    r"(?i)CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:ONLY\s+)?"
+    r'(?P<full>(?P<schema>[\w"]+\.)?(?P<name>[\w"]+))'
+)
+ENABLE_RLS_RE = re.compile(
+    r"(?i)ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?"
+    r'(?:[\w"]+\.)?(?P<name>[\w"]+)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY'
+)
+TEMP_TABLE_RE = re.compile(r"(?i)CREATE\s+TEMP(?:ORARY)?\s+TABLE\b")
+
+PUBLIC_PREFIX_RE = re.compile(r"(?i)\b(NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_)([A-Z0-9_]*)")
+PUBLIC_SECRET_HINT_RE = re.compile(
+    r"(?i)(?:SERVICE[_-]?ROLE|SB_SECRET|SK_LIVE|SK_TEST|PRIVATE[_-]?KEY|"
+    r"WHSEC|(?<![A-Z0-9_])SECRET(?![A-Z0-9_])|PASSWORD|PASSWD|SENHA)"
+)
+PUBLIC_SAFE_RE = re.compile(r"(?i)(?:ANON|PUBLISHABLE)")
+SERVICE_ROLE_RE = re.compile(r"(?i)service[_-]?role")
+
+CLIENT_DIR_HINTS = {"components", "pages", "screens", "client", "public", "hooks", "ui"}
+SERVER_DIR_HINTS = {"api", "server", "backend", "workers"}
+CLIENT_SUFFIXES = {".tsx", ".jsx", ".vue", ".svelte"}
+
+AUTH_RE = re.compile(
+    r"(?i)\b("
+    r"getServerSession|getSession|requireAuth|requireUser|requireAdmin|"
+    r"currentUser|authMiddleware|withAuth|verifyToken|verifyAuth|"
+    r"checkAuth|isAuthenticated|clerkAuth|clerkClient|getAuth|"
+    r"protect|passport|next-auth|createServerClient|"
+    r"authorization|Bearer|authenticate|ensureAuth|"
+    r"supabase\.auth|auth\(\)|getUser\s*\("
+    r")\b"
+)
+MUTATING_EXPORT_RE = re.compile(
+    r"export\s+(?:async\s+)?function\s+(POST|PUT|PATCH|DELETE)\b"
+)
+EXPRESS_MUTATING_RE = re.compile(
+    r"""\b(?:app|router|r)\.(post|put|patch|delete)\s*\(\s*(['"`])(?P<path>.*?)\2""",
+    re.IGNORECASE,
+)
+PUBLIC_ROUTE_RE = re.compile(
+    r"(?i)/(login|logout|sign-?up|register|webhook|health|ping|public)(?:/|\b|$)"
+)
+HTTP_METHOD_BRANCH_RE = re.compile(
+    r"""(?:req\.method|request\.method)\s*===?\s*['\"](POST|PUT|PATCH|DELETE)['\"]""",
+    re.IGNORECASE,
+)
+
+CORS_OBJECT_RE = re.compile(
+    r"cors\s*\(\s*\{(?P<body>[^}]{0,600})\}",
+    re.IGNORECASE | re.DOTALL,
+)
+CORS_ORIGIN_STAR_RE = re.compile(r"""(?i)origin\s*:\s*['\"][*]['\"]""")
+CORS_CRED_TRUE_RE = re.compile(r"(?i)credentials\s*:\s*true")
+CORS_FLASK_RE = re.compile(
+    r"""(?i)CORS\s*\([^)]{0,400}origins?\s*=\s*['\"][*]['\"][^)]{0,200}supports_credentials\s*=\s*True"""
+    r"""|CORS\s*\([^)]{0,400}supports_credentials\s*=\s*True[^)]{0,200}origins?\s*=\s*['\"][*]['\"]"""
+)
+CORS_ORIGIN_HEADER_RE = re.compile(
+    r"""(?i)Access-Control-Allow-Origin['\"]?\s*[:=]\s*['\"][*]['\"]"""
+)
+CORS_CRED_HEADER_RE = re.compile(
+    r"""(?i)Access-Control-Allow-Credentials['\"]?\s*[:=]\s*['\"]?true['\"]?"""
+)
+
+
+def bare_table_name(name: str) -> str:
+    return name.replace('"', "").split(".")[-1].lower()
+
+
+def is_client_file(path: Path) -> bool:
+    parts = {part.lower() for part in path.parts}
+    suffix = path.suffix.lower()
+    if parts & SERVER_DIR_HINTS:
+        return False
+    if suffix in CLIENT_SUFFIXES:
+        return True
+    if suffix in {".ts", ".js", ".mjs"} and parts & CLIENT_DIR_HINTS:
+        return True
+    return False
+
+
+def next_export_or_end(text: str, start: int) -> int:
+    nxt = re.search(r"\nexport\s+", text[start + 1 :])
+    return start + 1 + nxt.start() if nxt else len(text)
+
+
+def scan_sql_injection(root: Path, files: list[Path], findings: list[dict[str, Any]]) -> None:
+    scan_patterns(
+        root,
+        files,
+        SQL_PATTERNS,
+        findings,
+        kind="sql",
+        severity="critica",
+        title_of=lambda label: f"Vulnerabilidade crítica: {label}",
+        fix="Use consulta parametrizada, sem montar o SQL com a entrada da pessoa.",
+        effort="vulnerabilidade_critica",
+    )
+
+
+def scan_missing_rls(root: Path, files: list[Path], findings: list[dict[str, Any]]) -> None:
+    for path in files:
+        if not scannable(path) and path.suffix.lower() != ".sql":
+            continue
+        if path.suffix.lower() not in {".sql", ".psql", ".pgsql"} and "migrat" not in str(path).lower():
+            # still scan .sql always; also files under supabase/migrations or similar
+            if "supabase" not in {part.lower() for part in path.parts}:
+                if path.suffix.lower() not in {".sql", ".psql", ".pgsql"}:
+                    continue
+        text = read_text(path)
+        if not text:
+            continue
+        enabled = {bare_table_name(m.group("name")) for m in ENABLE_RLS_RE.finditer(text)}
+        seen: set[str] = set()
+        for match in CREATE_TABLE_RE.finditer(text):
+            if TEMP_TABLE_RE.match(text[match.start() : match.end()]):
+                continue
+            name = bare_table_name(match.group("name"))
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            if name in enabled:
+                continue
+            add_finding(
+                findings,
+                kind="rls",
+                severity="critica",
+                title="Vulnerabilidade crítica: tabela criada sem habilitar RLS",
+                evidence=evidence_of(root, path, text, match.start()),
+                fix="Habilite RLS nessa tabela (ALTER TABLE ... ENABLE ROW LEVEL SECURITY) e defina as políticas.",
+                effort="vulnerabilidade_critica",
+            )
+
+
+def scan_public_secrets(root: Path, files: list[Path], findings: list[dict[str, Any]]) -> None:
+    for path in files:
+        if not scannable(path) and path.name.startswith(".env"):
+            pass
+        elif not scannable(path):
+            continue
+        text = read_text(path)
+        if not text:
+            continue
+        hit = False
+        for match in PUBLIC_PREFIX_RE.finditer(text):
+            full = match.group(0)
+            if PUBLIC_SAFE_RE.search(full):
+                continue
+            if not PUBLIC_SECRET_HINT_RE.search(full):
+                continue
+            line_start = text.rfind("\n", 0, match.start()) + 1
+            line_end = text.find("\n", match.end())
+            line = text[line_start:len(text) if line_end < 0 else line_end]
+            if looks_placeholder(full) or looks_placeholder(line):
+                continue
+            add_finding(
+                findings,
+                kind="secrets",
+                severity="critica",
+                title="Valor que parece chave secreta em variável pública",
+                evidence=evidence_of(root, path, text, match.start()),
+                fix=(
+                    "Troque a chave primeiro. Depois tire do código, da variável pública "
+                    "e do histórico; só apagar o valor não resolve."
+                ),
+                effort="segredo_exposto",
+            )
+            hit = True
+            break
+        if hit:
+            continue
+        if is_client_file(path):
+            for match in SERVICE_ROLE_RE.finditer(text):
+                if looks_placeholder(match.group(0)):
+                    continue
+                add_finding(
+                    findings,
+                    kind="secrets",
+                    severity="critica",
+                    title="Valor que parece chave service_role em código do cliente",
+                    evidence=evidence_of(root, path, text, match.start()),
+                    fix=(
+                        "Troque a chave primeiro. Depois tire do código do cliente e do histórico; "
+                        "só apagar o valor não resolve."
+                    ),
+                    effort="segredo_exposto",
+                )
+                break
+
+
+def scan_unauth_routes(root: Path, files: list[Path], findings: list[dict[str, Any]]) -> None:
+    for path in files:
+        if not scannable(path):
+            continue
+        text = read_text(path)
+        if not text:
+            continue
+        rel_path = rel(root, path)
+        parts_l = {part.lower() for part in path.parts}
+        looks_route = (
+            "api" in parts_l
+            or path.name.lower() in {"route.ts", "route.js", "route.tsx", "route.jsx"}
+            or EXPRESS_MUTATING_RE.search(text)
+        )
+        if not looks_route:
+            continue
+        for match in MUTATING_EXPORT_RE.finditer(text):
+            body = text[match.start() : next_export_or_end(text, match.start())]
+            if PUBLIC_ROUTE_RE.search(rel_path):
+                continue
+            if AUTH_RE.search(body):
+                continue
+            add_finding(
+                findings,
+                kind="unauth_route",
+                severity="critica",
+                title="Vulnerabilidade crítica: rota que altera dados sem checagem de autenticação",
+                evidence=evidence_of(root, path, text, match.start()),
+                fix="Exija autenticação nessa rota antes de alterar qualquer dado.",
+                effort="vulnerabilidade_critica",
+            )
+        for match in EXPRESS_MUTATING_RE.finditer(text):
+            route_path = match.group("path") or ""
+            if PUBLIC_ROUTE_RE.search(route_path) or PUBLIC_ROUTE_RE.search(rel_path):
+                continue
+            # window: the call plus a bit of the following callback
+            window = text[match.start() : match.start() + 800]
+            if AUTH_RE.search(window):
+                continue
+            add_finding(
+                findings,
+                kind="unauth_route",
+                severity="critica",
+                title="Vulnerabilidade crítica: rota que altera dados sem checagem de autenticação",
+                evidence=evidence_of(root, path, text, match.start()),
+                fix="Exija autenticação nessa rota antes de alterar qualquer dado.",
+                effort="vulnerabilidade_critica",
+            )
+        if MUTATING_EXPORT_RE.search(text) or EXPRESS_MUTATING_RE.search(text):
+            continue
+        if "api" in parts_l:
+            for match in HTTP_METHOD_BRANCH_RE.finditer(text):
+                start = max(0, match.start() - 120)
+                end = min(len(text), match.end() + 600)
+                window = text[start:end]
+                if AUTH_RE.search(window) or AUTH_RE.search(text):
+                    # if the file has a top-level auth check, skip to avoid obvious false positive
+                    if AUTH_RE.search(window):
+                        continue
+                    # file-level auth used elsewhere: still require it near the branch
+                    continue
+                if PUBLIC_ROUTE_RE.search(rel_path):
+                    continue
+                add_finding(
+                    findings,
+                    kind="unauth_route",
+                    severity="critica",
+                    title="Vulnerabilidade crítica: rota que altera dados sem checagem de autenticação",
+                    evidence=evidence_of(root, path, text, match.start()),
+                    fix="Exija autenticação nessa rota antes de alterar qualquer dado.",
+                    effort="vulnerabilidade_critica",
+                )
+                break
+
+
+def scan_cors_star_credentials(root: Path, files: list[Path], findings: list[dict[str, Any]]) -> None:
+    for path in files:
+        if not scannable(path):
+            continue
+        text = read_text(path)
+        if not text:
+            continue
+        hit_at: int | None = None
+        for match in CORS_OBJECT_RE.finditer(text):
+            body = match.group("body")
+            if CORS_ORIGIN_STAR_RE.search(body) and CORS_CRED_TRUE_RE.search(body):
+                hit_at = match.start()
+                break
+        if hit_at is None:
+            for match in CORS_FLASK_RE.finditer(text):
+                hit_at = match.start()
+                break
+        if hit_at is None:
+            origins = list(CORS_ORIGIN_HEADER_RE.finditer(text))
+            creds = list(CORS_CRED_HEADER_RE.finditer(text))
+            for origin in origins:
+                for cred in creds:
+                    if abs(line_of(text, origin.start()) - line_of(text, cred.start())) <= 20:
+                        hit_at = min(origin.start(), cred.start())
+                        break
+                if hit_at is not None:
+                    break
+        if hit_at is None:
+            continue
+        add_finding(
+            findings,
+            kind="cors",
+            severity="critica",
+            title='Vulnerabilidade crítica: CORS com "*" junto com credenciais',
+            evidence=evidence_of(root, path, text, hit_at),
+            fix='Não use origem "*" junto com credenciais. Restrinja a origem ou desligue as credenciais.',
+            effort="vulnerabilidade_critica",
+        )
+
+
+def severity_counts(findings: list[dict[str, Any]]) -> dict[str, int]:
+    counts = {"critica": 0, "alta": 0, "media": 0, "baixa": 0}
+    for finding in findings:
+        key = finding.get("severity") or ""
+        if key in counts:
+            counts[key] += 1
+    return counts
+
+
+def severity_count_phrase(findings: list[dict[str, Any]]) -> str:
+    counts = severity_counts(findings)
+    parts: list[str] = []
+    labels = (
+        ("critica", "crítico", "críticos"),
+        ("alta", "alto", "altos"),
+        ("media", "médio", "médios"),
+        ("baixa", "baixo", "baixos"),
+    )
+    for key, singular, plural in labels:
+        number = counts[key]
+        word = singular if number == 1 else plural
+        parts.append(f"{number} {word}")
+    return ", ".join(parts)
 
 
 def waiting_entries(signals: dict[str, Any]) -> list[dict[str, Any]]:
@@ -377,9 +746,10 @@ def format_text(
     findings: list[dict[str, Any]],
     plan: list[dict[str, Any]],
 ) -> str:
+    counts = severity_count_phrase(findings)
     head = (
-        f"Este parecer é uma {INDICATION}. "
-        f"Dependências e serviços: {LIVE_PHRASE}."
+        f"Este parecer é uma {INDICATION}: {counts}. "
+        f"{PATTERN_DISCLAIMER[:-1]}; dependências e serviços: {LIVE_PHRASE}."
     )
     secrets = [f for f in findings if f["kind"] == "secrets"]
     if secrets:
@@ -478,6 +848,11 @@ def diagnose(root: Path, signals: dict[str, Any]) -> dict[str, Any]:
         fix="Tire o dado pessoal do recorte e use um exemplo sem valor real.",
         effort="alta",
     )
+    scan_sql_injection(root, files, findings)
+    scan_missing_rls(root, files, findings)
+    scan_public_secrets(root, files, findings)
+    scan_unauth_routes(root, files, findings)
+    scan_cors_star_credentials(root, files, findings)
 
     items = [
         item_from_findings(
@@ -491,7 +866,7 @@ def diagnose(root: Path, signals: dict[str, Any]) -> dict[str, Any]:
             "unsafe",
             "Código inseguro",
             findings,
-            "unsafe",
+            ("unsafe", "sql", "rls", "unauth_route", "cors"),
             "Não achei padrão de código inseguro neste recorte.",
         ),
         item_from_findings(
@@ -507,6 +882,8 @@ def diagnose(root: Path, signals: dict[str, Any]) -> dict[str, Any]:
     plan = build_plan(findings, signals)
     return {
         "indication": INDICATION,
+        "counts": severity_counts(findings),
+        "counts_text": severity_count_phrase(findings),
         "items": items,
         "findings": findings,
         "plan": plan,
@@ -562,7 +939,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.as_json:
         print(json.dumps(result, ensure_ascii=False))
     else:
-        print(f"Parecer ({INDICATION})")
+        print(f"Parecer ({INDICATION}): {result['counts_text']}")
+        print(PATTERN_DISCLAIMER)
         for item in result["items"]:
             print(f"- {item['title']}: {item['status']}. {item['why']}")
         if result["findings"]:

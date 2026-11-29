@@ -162,6 +162,12 @@ class DiagnoseTest(unittest.TestCase):
         self.assertIn("indicação, não um selo", data["text"])
         self.assertEqual(data["indication"], "indicação, não um selo")
         self.assertIn("não verificado ao vivo", data["text"])
+        self.assertIn(
+            "A busca é por padrões e não garante que o projeto esteja livre de vulnerabilidades",
+            data["text"],
+        )
+        self.assertIn(data["counts_text"], data["text"])
+        self.assertRegex(data["counts_text"], r"\d+ críticos?, \d+ altos?, \d+ médios?, \d+ baixos?")
         statuses = {i["id"]: i["status"] for i in data["items"]}
         self.assertEqual(statuses["dependencies"], "parcial")
         self.assertEqual(statuses["services"], "parcial")
@@ -183,6 +189,7 @@ class DiagnoseTest(unittest.TestCase):
         self.assertEqual(data["findings"], [])
         self.assertIn("não achei segredo exposto", data["text"])
         self.assertIn("Pode repetir esta revisão", data["text"])
+        self.assertEqual(data["counts_text"], "0 críticos, 0 altos, 0 médios, 0 baixos")
         self._assert_indication_and_live(data)
 
     def test_segredo_tem_severidade_evidencia_e_nao_ecoado(self) -> None:
@@ -321,6 +328,182 @@ class DiagnoseTest(unittest.TestCase):
             result = run_check("--json", project=project, cwd=project, env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(log.read_text(encoding="utf-8").strip(), "")
+
+
+
+    def test_sql_concatenado_e_critico_parametrizado_nao_entra(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = clean_project(Path(tmp) / "proj")
+            (project / "src" / "bad_sql.py").write_text(
+                "def find(user_id):\n"
+                '    query = "SELECT * FROM users WHERE id = " + user_id\n'
+                "    return query\n",
+                encoding="utf-8",
+            )
+            (project / "src" / "good_sql.py").write_text(
+                "def find(cur, user_id):\n"
+                '    cur.execute("SELECT * FROM users WHERE id = %s", (user_id,))\n'
+                "    return cur.fetchone()\n",
+                encoding="utf-8",
+            )
+            result = run_check("--json", project=project)
+        data = json.loads(result.stdout)
+        sql = [f for f in data["findings"] if f["kind"] == "sql"]
+        self.assertTrue(sql, data["findings"])
+        self.assertEqual(sql[0]["severity"], "critica")
+        self.assertIn("src/bad_sql.py, linha", sql[0]["evidence"])
+        self.assertTrue(all("good_sql.py" not in f["evidence"] for f in sql), sql)
+        self.assertIn("1 crítico", data["counts_text"])
+        self._assert_indication_and_live(data)
+
+    def test_sql_fstring_e_critico(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = clean_project(Path(tmp) / "proj")
+            (project / "src" / "fquery.py").write_text(
+                "def find(name):\n"
+                '    return f"SELECT * FROM users WHERE name = \'{name}\'"\n',
+                encoding="utf-8",
+            )
+            result = run_check("--json", project=project)
+        data = json.loads(result.stdout)
+        self.assertTrue(any(f["kind"] == "sql" for f in data["findings"]), data["findings"])
+        self._assert_indication_and_live(data)
+
+    def test_migration_sem_rls_e_critica_com_rls_nao_entra(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = clean_project(Path(tmp) / "proj")
+            mig = project / "supabase" / "migrations"
+            mig.mkdir(parents=True)
+            (mig / "0001_bad.sql").write_text(
+                "CREATE TABLE public.profiles (\n"
+                "  id uuid primary key\n"
+                ");\n",
+                encoding="utf-8",
+            )
+            (mig / "0002_good.sql").write_text(
+                "CREATE TABLE public.accounts (\n"
+                "  id uuid primary key\n"
+                ");\n"
+                "ALTER TABLE public.accounts ENABLE ROW LEVEL SECURITY;\n",
+                encoding="utf-8",
+            )
+            (mig / "0003_temp.sql").write_text(
+                "CREATE TEMP TABLE scratch (id int);\n",
+                encoding="utf-8",
+            )
+            result = run_check("--json", project=project)
+        data = json.loads(result.stdout)
+        rls = [f for f in data["findings"] if f["kind"] == "rls"]
+        self.assertTrue(rls, data["findings"])
+        self.assertTrue(any("0001_bad.sql" in f["evidence"] for f in rls), rls)
+        self.assertTrue(all("0002_good.sql" not in f["evidence"] for f in rls), rls)
+        self.assertTrue(all("0003_temp.sql" not in f["evidence"] for f in rls), rls)
+        self._assert_indication_and_live(data)
+
+    def test_chave_secreta_em_variavel_publica_e_anon_nao_entra(self) -> None:
+        secret = "gk_BBBBBBBBBBBBBBBBBBBB"
+        anon = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.anonpayload.sig"
+        with tempfile.TemporaryDirectory() as tmp:
+            project = clean_project(Path(tmp) / "proj")
+            (project / ".env").write_text(
+                f"NEXT_PUBLIC_SUPABASE_SERVICE_ROLE={secret}\n"
+                f"NEXT_PUBLIC_SUPABASE_ANON_KEY={anon}\n"
+                "NEXT_PUBLIC_API_URL=https://example.com\n"
+                "SUPABASE_SERVICE_ROLE_KEY=gk_CCCCCCCCCCCCCCCCCCCC\n",
+                encoding="utf-8",
+            )
+            result = run_check("--json", project=project)
+        blob = result.stdout + result.stderr
+        self.assertNotIn(secret, blob)
+        self.assertNotIn("gk_CCCCCCCCCCCCCCCCCCCC", blob)
+        data = json.loads(result.stdout)
+        secrets = [f for f in data["findings"] if f["kind"] == "secrets"]
+        self.assertTrue(secrets, data["findings"])
+        self.assertTrue(any("variável pública" in f["title"] for f in secrets), secrets)
+        self.assertTrue(any(".env, linha 1" in f["evidence"] for f in secrets), secrets)
+        self.assertTrue(all("linha 2" not in f["evidence"] for f in secrets), secrets)
+        self._assert_indication_and_live(data)
+
+    def test_service_role_em_cliente_e_nao_em_rota_do_servidor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = clean_project(Path(tmp) / "proj")
+            (project / "src" / "components").mkdir(parents=True)
+            (project / "src" / "components" / "Client.tsx").write_text(
+                "export const db = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY);\n",
+                encoding="utf-8",
+            )
+            api = project / "src" / "app" / "api" / "health"
+            api.mkdir(parents=True)
+            (api / "route.ts").write_text(
+                "export async function GET() {\n"
+                "  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;\n"
+                "  return Response.json({ ok: true });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            result = run_check("--json", project=project)
+        data = json.loads(result.stdout)
+        secrets = [f for f in data["findings"] if f["kind"] == "secrets"]
+        self.assertTrue(any("Client.tsx" in f["evidence"] for f in secrets), secrets)
+        self.assertTrue(all("route.ts" not in f["evidence"] for f in secrets), secrets)
+        self._assert_indication_and_live(data)
+
+    def test_rota_sem_auth_e_critica_com_auth_nao_entra(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = clean_project(Path(tmp) / "proj")
+            bad = project / "app" / "api" / "items"
+            good = project / "app" / "api" / "orders"
+            bad.mkdir(parents=True)
+            good.mkdir(parents=True)
+            (bad / "route.ts").write_text(
+                "export async function POST(req: Request) {\n"
+                "  const body = await req.json();\n"
+                "  await db.item.create({ data: body });\n"
+                "  return Response.json({ ok: true });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (good / "route.ts").write_text(
+                "export async function POST(req: Request) {\n"
+                "  const session = await getServerSession();\n"
+                "  if (!session) return new Response('Unauthorized', { status: 401 });\n"
+                "  const body = await req.json();\n"
+                "  await db.order.create({ data: body });\n"
+                "  return Response.json({ ok: true });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            result = run_check("--json", project=project)
+        data = json.loads(result.stdout)
+        hits = [f for f in data["findings"] if f["kind"] == "unauth_route"]
+        self.assertTrue(hits, data["findings"])
+        self.assertTrue(any("items/route.ts" in f["evidence"] for f in hits), hits)
+        self.assertTrue(all("orders/route.ts" not in f["evidence"] for f in hits), hits)
+        self._assert_indication_and_live(data)
+
+    def test_cors_estrela_com_credenciais_e_sem_credenciais_nao_entra(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = clean_project(Path(tmp) / "proj")
+            (project / "src" / "bad_cors.js").write_text(
+                "app.use(cors({ origin: '*', credentials: true }));\n",
+                encoding="utf-8",
+            )
+            (project / "src" / "ok_star.js").write_text(
+                "app.use(cors({ origin: '*' }));\n",
+                encoding="utf-8",
+            )
+            (project / "src" / "ok_origin.js").write_text(
+                "app.use(cors({ origin: 'https://example.com', credentials: true }));\n",
+                encoding="utf-8",
+            )
+            result = run_check("--json", project=project)
+        data = json.loads(result.stdout)
+        hits = [f for f in data["findings"] if f["kind"] == "cors"]
+        self.assertTrue(hits, data["findings"])
+        self.assertTrue(any("bad_cors.js" in f["evidence"] for f in hits), hits)
+        self.assertTrue(all("ok_star.js" not in f["evidence"] for f in hits), hits)
+        self.assertTrue(all("ok_origin.js" not in f["evidence"] for f in hits), hits)
+        self._assert_indication_and_live(data)
 
 
 class FonteDoScriptTest(unittest.TestCase):
