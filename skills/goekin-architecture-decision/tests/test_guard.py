@@ -117,6 +117,24 @@ class AcoesFinaisTest(unittest.TestCase):
                 self.assertIn("quebrou a guarda", err)
 
 
+    def test_script_recusa_fala_que_o_check_speech_reprova(self) -> None:
+        import types
+        for label, guard in GUARDS:
+            for check in ("problema", "segredo"):
+                with self.subTest(guarda=label, falha=check):
+                    stub = types.SimpleNamespace(**{k: getattr(guard, k) for k in dir(guard) if not k.startswith("__")})
+                    if check == "problema":
+                        stub.check_speech = lambda text, **kw: [types.SimpleNamespace(code="merge_suggestion", detail="x")]
+                    else:
+                        real = guard.has_secret
+                        stub.has_secret = lambda text, **kw: ("\n\n" in text) or real(text, **kw)
+                    with use_guard(stub):
+                        code, out, err = call("draft", "--project-dir", str(make_project()), "--json", *BASE)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(out, "")
+                    self.assertIn("quebrou a guarda", err)
+
+
 FIELDS = ("--title", "--context", "--decision", "--alternatives", "--consequences")
 
 

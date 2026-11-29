@@ -145,6 +145,18 @@ class SanitizacaoTest(unittest.TestCase):
                         self.assertEqual(data["error"], "campo_invalido", out)
                         self.assertNotIn(INJECTED, out)
 
+    def test_formato_vale_para_o_campo_inteiro(self) -> None:
+        for label, guard in GUARDS:
+            for flag, value, error in (("--issue", "GOE-12x", "issue_invalida"), ("--issue", "GOE-12-3", "issue_invalida"),
+                                       ("--date", "2026-11-28T10", "data_invalida"),
+                                       ("--date", "x2026-11-28", "data_invalida"),
+                                       ("--related", "12345", "numero_invalido"),
+                                       ("--issue", "https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-1/x", "issue_invalida")):
+                with self.subTest(guarda=label, campo=flag, valor=value), use_guard(guard):
+                    code, data, out = draft_json(make_project(), flag, value)
+                    self.assertEqual(code, 1, out)
+                    self.assertEqual(data["error"], error)
+
     def test_entrada_json_tambem_e_sanitizada(self) -> None:
         for label, guard in GUARDS:
             for key, value in (("title", "A\n" + INJECTED), ("issue", "GOE-1\u2028x"), ("title", ["lista"]),
