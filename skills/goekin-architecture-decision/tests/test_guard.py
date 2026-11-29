@@ -14,6 +14,7 @@ import itertools
 import json
 import sys
 import unittest
+from pathlib import Path
 
 from common import (
     BASE, FALAS_MD, FALLBACK, GUARDS, LOADER, MODULE, PR_URL, README, REAL_GUARD, REFERENCE_LOADER, SECRETS,
@@ -96,7 +97,7 @@ class AcoesFinaisTest(unittest.TestCase):
                     self.assertFalse(guard.find_merge_suggestions(data["text"]))
 
     def test_nenhuma_frase_final_escrita_a_mao(self) -> None:
-        src = (adr.__file__ and open(adr.__file__, encoding="utf-8").read())
+        src = Path(adr.__file__).read_text(encoding="utf-8")
         for guard in (g for _, g in GUARDS):
             for text in guard.FINAL_ACTION_TEMPLATES.values():
                 self.assertNotIn(text, src)
@@ -248,6 +249,38 @@ class CarregadorTest(unittest.TestCase):
             with self.subTest(family=family):
                 self.assertIn(family, {h.family for h in FALLBACK.find_secrets(text, skip_placeholders=False)})
                 self.assertNotIn(value, FALLBACK.redact(text))
+
+    def test_fallback_segue_a_tabela_de_acoes_permitidas(self) -> None:
+        # Vale sem o módulo: a tabela do contrato escrita aqui, não comparada com o módulo.
+        A = FALLBACK.FinalAction
+        todas = {a.value for a in A}
+        esperado = {
+            (True, True): {"fix", "rotate_key"},
+            (False, True): {"fix", "rotate_key"},
+            (True, False): {"review_and_go"},
+            (False, False): todas - {"review_and_go"},
+        }
+        for (has_pr, blocked), acoes in esperado.items():
+            with self.subTest(has_pr=has_pr, blocked=blocked):
+                self.assertEqual({a.value for a in FALLBACK.allowed_final_actions(has_pr=has_pr, blocked=blocked)}, acoes)
+        with self.assertRaises(FALLBACK.SpeechError):
+            FALLBACK.compose_speech(["Algo travou."], A.REVIEW_AND_GO, has_pr=True, blocked=True)
+
+    def test_fallback_recusa_texto_livre_como_acao(self) -> None:
+        for livre in ("review_and_go", "Revise e dê o GO, se estiver de acordo.", None):
+            with self.subTest(acao=livre):
+                with self.assertRaises(TypeError):
+                    FALLBACK.final_action_text(livre)
+                with self.assertRaises(TypeError):
+                    FALLBACK.compose_speech(["Corpo."], livre, has_pr=True, blocked=False)
+
+    def test_fallback_recusa_go_no_corpo(self) -> None:
+        A = FALLBACK.FinalAction
+        for corpo, acao, has_pr in ((["Revise e dê o GO."], A.WAIT, False),
+                                    (["Pronto. Revise e de o GO agora."], A.REVIEW_AND_GO, True)):
+            with self.subTest(corpo=corpo):
+                with self.assertRaises(FALLBACK.SpeechError):
+                    FALLBACK.compose_speech(corpo, acao, has_pr=has_pr, blocked=False)
 
     def test_ausente_cai_no_fallback(self) -> None:
         guard, is_fallback = gss_guard_loader.get_guard(SKILLS_ROOT / "nao-existe")
