@@ -19,41 +19,12 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 DEFAULTS_PATH = SKILL_DIR / "references" / "defaults.json"
 PROJECT_CONFIG_CANDIDATES = (".goekin/guardrails.json", "guardrails.json")
 
-# Padrões de valor, não de nome de variável. O relatório nunca ecoa o match.
-SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("chave privada", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
-    ("token do GitHub", re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b")),
-    ("chave da AWS", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("token do Slack", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
-    ("chave Stripe ao vivo", re.compile(r"\bsk_live_[A-Za-z0-9]{16,}\b")),
-    ("chave Stripe de teste", re.compile(r"\bsk_test_[A-Za-z0-9]{16,}\b")),
-    ("chave do GoEkin", re.compile(r"\bgk_[A-Za-z0-9]{16,}\b")),
-    ("segredo de webhook", re.compile(r"\bwhsec_[A-Za-z0-9]{16,}\b")),
-    ("segredo do Supabase", re.compile(r"\bsb_secret_[A-Za-z0-9]{16,}\b")),
-    (
-        "valor de senha ou token",
-        re.compile(
-            r"""(?i)(?:api[_-]?key|secret|token|password|passwd|access[_-]?key)\s*[:=]\s*(?:['\"][^'\"\s]{12,}['\"]|[^\s'\"#]{12,})"""
-        ),
-    ),
-)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gss_guard  # noqa: E402  (contrato gss-guard/1, nesta mesma pasta)
 
-PLACEHOLDER_HINTS = (
-    "example",
-    "placeholder",
-    "changeme",
-    "your_",
-    "xxx",
-    "todo",
-    "fake",
-    "dummy",
-    "sample",
-    "<",
-    "$",
-    "process.env",
-    "os.environ",
-    "getenv",
-)
+# As famílias de segredo e a guarda de merge vêm do contrato gss-guard/1.
+SECRET_FAMILIES = gss_guard.SECRET_FAMILIES
+looks_like_placeholder = gss_guard.looks_like_placeholder
 
 
 @dataclass
@@ -63,6 +34,7 @@ class Finding:
     how: str
     path: str | None = None
     line: int | None = None
+    family: str | None = None
 
 
 @dataclass
@@ -221,33 +193,28 @@ def collect_diff(repo: Path, base_sha: str) -> list[DiffFile]:
     return files
 
 
-def looks_like_placeholder(text: str) -> bool:
-    lowered = text.lower()
-    return any(hint in lowered for hint in PLACEHOLDER_HINTS)
-
-
 def check_secrets(files: list[DiffFile]) -> list[Finding]:
     findings: list[Finding] = []
     for item in files:
         for line_no, content in item.added_lines:
-            if looks_like_placeholder(content):
+            hits = gss_guard.find_secrets(content)
+            if not hits:
                 continue
-            for label, pattern in SECRET_PATTERNS:
-                if pattern.search(content):
-                    findings.append(
-                        Finding(
-                            check="secrets",
-                            why=(
-                                f"A mudança traz um valor que parece {label} no arquivo {item.path}"
-                                + (f", na linha {line_no}" if line_no else "")
-                                + ". Se isso entrar no projeto, essa chave pode vazar."
-                            ),
-                            how="Peça para tirar esse valor do arquivo, guardar fora do código, e trocar a chave se ela já tiver sido compartilhada.",
-                            path=item.path,
-                            line=line_no,
-                        )
-                    )
-                    break
+            label = hits[0].label
+            findings.append(
+                Finding(
+                    check="secrets",
+                    why=(
+                        f"A mudança traz um valor que parece {label} no arquivo {item.path}"
+                        + (f", na linha {line_no}" if line_no else "")
+                        + ". Se isso for adiante, essa chave pode vazar."
+                    ),
+                    how="Peça para tirar esse valor do arquivo, guardar fora do código, e trocar a chave se ela já tiver sido compartilhada.",
+                    path=item.path,
+                    line=line_no,
+                    family=hits[0].family,
+                )
+            )
     return findings
 
 
@@ -276,7 +243,7 @@ def check_tests(files: list[DiffFile], tests_cfg: dict) -> list[Finding]:
         return [
             Finding(
                 check="tests",
-                why="A mudança altera o funcionamento do sistema e não veio com nenhum teste. Sem isso, um problema pode entrar no projeto sem ninguém perceber.",
+                why="A mudança altera o funcionamento do sistema e não veio com nenhum teste. Sem isso, um problema pode passar sem ninguém perceber.",
                 how="Peça para incluir pelo menos um teste que cubra o que mudou, e só então repetir esta checagem.",
             )
         ]
@@ -304,7 +271,7 @@ def check_large_change(files: list[DiffFile], cfg: dict, reviews: int) -> list[F
         Finding(
             check="large_change",
             why=why,
-            how="Peça uma revisão desta mudança antes de autorizar a entrada no projeto.",
+            how="Peça uma revisão desta mudança a outra pessoa, e só então repita esta checagem.",
         )
     ]
 
@@ -356,28 +323,27 @@ def run_checks(files: list[DiffFile], config: dict, reviews: int) -> Report:
 
 
 def contains_secret_value(text: str, files: list[DiffFile]) -> bool:
-    """Usado nos testes: o relatório não pode repetir o valor encontrado."""
+    """O relatório não pode repetir nenhum valor encontrado, nem conter segredo algum."""
+    if gss_guard.has_secret(text, skip_placeholders=False):
+        return True
     for item in files:
         for _line_no, content in item.added_lines:
-            if looks_like_placeholder(content):
-                continue
-            for _label, pattern in SECRET_PATTERNS:
-                match = pattern.search(content)
-                if match and match.group(0) and match.group(0) in text:
-                    # '-----BEGIN...' is a marker, not the key material itself; still don't echo full PEM
-                    if match.group(0).startswith("-----BEGIN"):
-                        continue
+            for hit in gss_guard.find_secrets(content):
+                if content[hit.start : hit.end] in text:
                     return True
-                # also catch raw assigned values
-                assigned = re.search(r"""['\"]([^'\"]{12,})['\"]""", content)
-                if assigned and assigned.group(1) in text and not looks_like_placeholder(assigned.group(1)):
-                    for _label, pattern in SECRET_PATTERNS:
-                        if pattern.search(content):
-                            return True
     return False
 
 
-def format_report(report: Report) -> str:
+def closing_action(report: Report, has_pr: bool) -> str:
+    """A única próxima ação. Com PR e sem bloqueio, é sempre "revise e dê o GO" (gss-guard/1)."""
+    if report.blocked:
+        return report.findings[0].how
+    if has_pr:
+        return "Revise e dê o GO, se estiver de acordo."
+    return "Peça para abrir a proposta de mudança e, quando ela estiver aberta, revise e dê o GO."
+
+
+def format_report(report: Report, has_pr: bool = False) -> str:
     lines: list[str] = []
     if report.blocked:
         lines.append("Resultado: bloqueado. A mudança ainda não deve entrar no projeto.")
@@ -404,13 +370,8 @@ def format_report(report: Report) -> str:
         lines.append("")
         for warning in report.warnings:
             lines.append("Aviso: " + warning)
-    if report.blocked:
-        first = report.findings[0]
-        lines.append("")
-        lines.append(first.how)
-    else:
-        lines.append("")
-        lines.append("Pode autorizar a entrada desta mudança no projeto, se estiver de acordo.")
+    lines.append("")
+    lines.append(closing_action(report, has_pr))
     return "\n".join(lines) + "\n"
 
 
@@ -426,6 +387,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=0,
         help="Quantas revisões de outra pessoa a proposta já teve (padrão: 0).",
+    )
+    parser.add_argument(
+        "--has-pr",
+        action="store_true",
+        help="Já existe uma proposta de mudança (PR) aberta: o fechamento é sempre 'revise e dê o GO'.",
     )
     parser.add_argument("--json", action="store_true", help="Imprime o relatório em JSON.")
     return parser.parse_args(argv)
@@ -445,14 +411,25 @@ def main(argv: list[str] | None = None) -> int:
         base_sha = resolve_base(repo, args.base)
         files = collect_diff(repo, base_sha)
         report = run_checks(files, config, args.reviews)
-        text = json.dumps(report.to_dict(), ensure_ascii=False, indent=2) if args.json else format_report(report)
+        speech = format_report(report, args.has_pr)
+        if args.json:
+            data = report.to_dict()
+            data["next_action"] = closing_action(report, args.has_pr)
+            text = json.dumps(data, ensure_ascii=False, indent=2)
+        else:
+            text = speech
         if contains_secret_value(text, files):
             print("erro: o relatório tentou incluir o valor de um segredo e foi interrompido.", file=sys.stderr)
+            return 1
+        problems = gss_guard.check_speech(speech, has_pr=args.has_pr, blocked=report.blocked)
+        if problems:
+            codes = ", ".join(sorted({problem.code for problem in problems}))
+            print(f"erro: a fala do relatório quebrou a guarda de merge ({codes}) e foi interrompida.", file=sys.stderr)
             return 1
         print(text)
         return 2 if report.blocked else 0
     except RuntimeError as exc:
-        print(f"erro: {exc}", file=sys.stderr)
+        print(f"erro: {gss_guard.redact(str(exc))}", file=sys.stderr)
         return 1
 
 

@@ -52,7 +52,7 @@ Na raiz do repositório de skills, apontando para o projeto e a base da proposta
 python3 skills/goekin-guardrails/scripts/check_pr.py --repo-dir /caminho/do/projeto --base main
 ```
 
-Se já existir uma proposta de mudança e alguém já tiver revisado, passe `--reviews 1` (ou o número certo). Se não souber, deixe `0`. `--json` imprime o relatório em JSON. `--dry-run` não existe: o script **só lê**.
+Se já existir uma proposta de mudança (PR) aberta, passe `--has-pr`. Se alguém já tiver revisado, passe `--reviews 1` (ou o número certo); se não souber, deixe `0`. `--json` imprime o relatório em JSON, com a próxima ação em `next_action`. `--dry-run` não existe: o script **só lê**.
 
 ### 2. Ler o relatório, sem vazar segredo
 
@@ -61,13 +61,23 @@ O script sai com código 0 se nada bloqueia, e 2 se há bloqueio. Cada bloqueio 
 ### 3. Falar com a pessoa
 
 - Se houver bloqueio: mostre cada um (porquê + como resolver) e feche com **uma** próxima ação (a mais urgente; segredo vem primeiro).
-- Se não houver bloqueio: diga que a checagem automática não encontrou esses três riscos, e que **ainda assim** a entrada no projeto só acontece com a autorização dela. Não faça o merge.
+- Se não houver bloqueio e houver PR: diga que a checagem automática não encontrou esses três riscos, que a decisão continua sendo dela, e feche **sempre** com "revise e dê o GO".
+- Se não houver bloqueio e ainda não houver PR: feche pedindo para abrir a proposta de mudança e, com ela aberta, "revise e dê o GO".
+- Em nenhum ramo (nem no genérico, nem no "deu tudo certo") a fala sugere juntar a mudança ao projeto, com qualquer palavra: a guarda `check_speech` do contrato abaixo confere isso, e o script se recusa a imprimir uma fala que quebre a guarda.
 
 Se ela pedir registro, comente na issue, assinado, só o resumo (bloqueado ou não, e os bloqueios, sem valores).
+
+## Contrato compartilhado: `gss-guard/1`
+
+Esta skill é a fonte de duas regras que valem para toda a GSS. Elas ficam num módulo único, [`scripts/gss_guard.py`](scripts/gss_guard.py), que as outras skills usam **por nome e contrato**, com fallback. O contrato completo (funções, formatos, saída da CLI e como fazer o fallback) está no [`README.md`](README.md) desta skill.
+
+- **Segredos por família**, não por exemplo isolado: `SECRET_FAMILIES`, `find_secrets(text)` (diz a família e a linha, nunca o valor) e `redact(text)`, que troca o valor por `[REDACTED:<família>]`. Cobre JWT, Slack (`xox[abprs]-`), OpenAI (`sk-proj-`, `sk-`), GitHub (`github_pat_`, `gh[pousr]_`), Stripe (`sk_`/`rk_` live e test, `whsec_`), `Authorization: Bearer`, senha em endereço (`scheme://user:senha@host`), chave secreta em variável pública (`NEXT_PUBLIC_*_SECRET_KEY` e afins), `gk_`, `sb_secret_`, chave da AWS, chave privada e senha atribuída sem aspas.
+- **Guarda de merge pela ação, não pela palavra**: `MERGE_SYNONYMS` (português e inglês, com conjugações: mesclar, integrar, juntar, entrar no projeto, entrar na main, subir para a main, autorizar a entrada, aprovar e publicar, merge, land, ship, squash, rebase-and-merge e outros), `find_merge_suggestions(text)` e `check_speech(text, has_pr=..., blocked=...)`. Com PR e sem bloqueio, a última frase tem de ser `GO_ACTION` = "revise e dê o GO"; com bloqueio, é a correção, nunca o GO.
 
 ## Não faça
 
 - Fazer merge, aprovar a proposta ou mover a issue para concluída.
+- Sugerir, com qualquer palavra, que a mudança seja juntada ao projeto. Com PR, a ação é sempre "revise e dê o GO".
 - Imprimir, colar ou commitar o valor de um segredo encontrado.
 - Inventar um bloqueio que o script não apontou, nem ignorar um bloqueio de segredo.
 - Empilhar, neste PR, os arquivos da `goekin-explain` ou de outras skills ainda em PR.
@@ -79,4 +89,7 @@ Na raiz deste repositório:
 
 ```bash
 python3 -m unittest discover -s skills/goekin-guardrails/tests -v
+python3 skills/goekin-guardrails/tests/sabotage.py
 ```
+
+O `sabotage.py` aplica, uma de cada vez e numa cópia temporária, as sabotagens da skill (cada família removida, cada sinônimo removido, a redação que ecoa o valor, a exigência do GO removida e as da checagem) e confere que a suíte pega todas.

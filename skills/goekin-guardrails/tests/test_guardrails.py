@@ -69,6 +69,16 @@ def run_cli(repo: Path, *extra: str) -> tuple[int, str, str]:
     return code, stdout.getvalue(), stderr.getvalue()
 
 
+def run_cli_base(repo: Path, base: str) -> tuple[int, str, str]:
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+
+    stdout, stderr = StringIO(), StringIO()
+    with redirect_stdout(stdout), redirect_stderr(stderr):
+        code = check_pr.main(["--repo-dir", str(repo), "--base", base])
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
 class GuardrailsTests(unittest.TestCase):
     def tearDown(self) -> None:
         # TemporaryDirectory cleanup happens if we stored it
@@ -82,8 +92,82 @@ class GuardrailsTests(unittest.TestCase):
         code, out, err = run_cli(repo)
         self.assertEqual(code, 0, err)
         self.assertIn("não encontrou os riscos", out)
-        self.assertIn("Pode autorizar a entrada", out)
+        self.assertNotIn("Pode autorizar a entrada", out)
+        self.assertEqual(
+            out.strip().splitlines()[-1],
+            "Peça para abrir a proposta de mudança e, quando ela estiver aberta, revise e dê o GO.",
+        )
         self.assertNotIn("Bloqueios:", out)
+        self.assertEqual(check_pr.gss_guard.check_speech(out, has_pr=False), [])
+
+    def test_clean_change_with_pr_always_closes_with_review_and_go(self) -> None:
+        repo = init_repo()
+        _git(repo, "checkout", "-b", "feat")
+        (repo / "NOTES.md").write_text("notas\n", encoding="utf-8")
+        commit_all(repo, "docs")
+        code, out, err = run_cli(repo, "--has-pr")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip().splitlines()[-1], "Revise e dê o GO, se estiver de acordo.")
+        self.assertEqual(check_pr.gss_guard.check_speech(out, has_pr=True), [])
+        code, out, err = run_cli(repo, "--has-pr", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["next_action"], "Revise e dê o GO, se estiver de acordo.")
+
+    def test_blocked_with_pr_does_not_suggest_merge_and_asks_the_fix(self) -> None:
+        repo = init_repo()
+        _git(repo, "checkout", "-b", "feat")
+        (repo / "src").mkdir()
+        (repo / "src" / "app.py").write_text("def greet():\n    return 'oi'\n", encoding="utf-8")
+        commit_all(repo, "code only")
+        code, out, err = run_cli(repo, "--has-pr")
+        self.assertEqual(code, 2, out + err)
+        self.assertEqual(check_pr.gss_guard.find_merge_suggestions(out), [])
+        self.assertTrue(out.strip().splitlines()[-1].startswith("Peça para incluir"))
+
+    def test_script_refuses_to_print_speech_that_suggests_merge(self) -> None:
+        """A guarda roda no script: se um ramo da fala sugerir merge ou perder o GO, nada é impresso."""
+        repo = init_repo()
+        _git(repo, "checkout", "-b", "feat")
+        (repo / "NOTES.md").write_text("notas\n", encoding="utf-8")
+        commit_all(repo, "docs")
+        real = check_pr.closing_action
+        for bad in ("Pode autorizar a entrada desta mudança no projeto.", "Pode mesclar quando quiser.", "Tudo certo por aqui."):
+            with self.subTest(bad=bad):
+                check_pr.closing_action = lambda report, has_pr, _bad=bad: _bad  # type: ignore[assignment]
+                try:
+                    code, out, err = run_cli(repo, "--has-pr")
+                finally:
+                    check_pr.closing_action = real  # type: ignore[assignment]
+                self.assertEqual(code, 1, out + err)
+                self.assertEqual(out, "")
+                self.assertIn("guarda de merge", err)
+
+    def test_every_family_blocks_through_the_script_without_echo(self) -> None:
+        from test_gss_guard import POSITIVE
+
+        for family, cases in POSITIVE.items():
+            line, value = cases[0]
+            with self.subTest(family=family):
+                repo = init_repo()
+                _git(repo, "checkout", "-b", "feat")
+                (repo / "src").mkdir()
+                (repo / "src" / "app.py").write_text(line + "\n", encoding="utf-8")
+                (repo / "tests").mkdir()
+                (repo / "tests" / "test_app.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+                commit_all(repo, family)
+                code, out, err = run_cli(repo, "--json")
+                self.assertEqual(code, 2, out + err)
+                data = json.loads(out)
+                self.assertEqual([f["family"] for f in data["findings"]], [family])
+                self.assertNotIn(value, out + err)
+
+    def test_error_messages_are_redacted(self) -> None:
+        repo = init_repo()
+        dsn = "postgres://app:" + "SYNTHETICpw42" + "@db:5432/app"
+        code, out, err = run_cli_base(repo, dsn)
+        self.assertEqual(code, 1)
+        self.assertNotIn("SYNTHETICpw42", out + err)
+        self.assertIn("[REDACTED:url_password]", err)
 
     def test_secret_in_code_blocks_and_does_not_echo_value(self) -> None:
         repo = init_repo()
@@ -367,8 +451,8 @@ class GuardrailsTests(unittest.TestCase):
     def test_falas_stay_plain_and_end_with_one_action(self) -> None:
         text = (SKILL_DIR / "references" / "falas.md").read_text(encoding="utf-8")
         chunks = [c for c in text.split("## ")[1:]]
-        self.assertGreaterEqual(len(chunks), 4)
-        action_starts = ("peça ", "pode ")
+        self.assertGreaterEqual(len(chunks), 6)
+        action_starts = ("peça ", "revise e dê o go")
         for chunk in chunks:
             lines = chunk.splitlines()
             body = "\n".join(lines[1:]).strip()
