@@ -13,9 +13,9 @@ description: Faz um diagnóstico periódico do projeto — testes, dependências
 
 Esta skill **só lê e indica**. Ela percorre o projeto, dá uma **nota** de 0 a 100 (**indicação, não um selo**), mostra a nota de cada item ao lado da nota final, explica cada item do checklist (testes, dependências, segredos, backup e ambientes) e propõe um plano de melhoria. O plano **só vira issue em Backlog com o ok da pessoa**. A ação é sempre dela.
 
-Segue a [`goekin-workflow`](../goekin-workflow/SKILL.md): não move nada para a fazer sem ordem humana, não entra no projeto, não marca a issue como concluída e não cria issue sem o ok. As falas seguem o contrato da [`goekin-explain`](../goekin-explain/SKILL.md): frases curtas, sem jargão, uma próxima ação. Se a explain ainda não estiver neste checkout, mantenha o mesmo contrato.
+Segue a [`goekin-workflow`](../goekin-workflow/SKILL.md): não move nada para a fazer sem ordem humana, não leva a mudança para dentro do projeto, não marca a issue como concluída e não cria issue sem o ok. As falas seguem o contrato da [`goekin-explain`](../goekin-explain/SKILL.md): frases curtas, sem jargão, uma próxima ação. Se a explain ainda não estiver neste checkout, mantenha o mesmo contrato.
 
-Não substitui a [`goekin-tech-debt`](../goekin-tech-debt/SKILL.md) (dívida de longo prazo) nem a [`goekin-guardrails`](../goekin-guardrails/SKILL.md) (checagem antes de entrar no projeto). A varredura de segredos desta skill é própria e só de leitura; se a guardrails estiver no checkout, você pode usá-la como complemento, mas **não copie** os arquivos dela para cá. Nunca exponha chave, token ou dado pessoal.
+Não substitui a [`goekin-tech-debt`](../goekin-tech-debt/SKILL.md) (dívida de longo prazo) nem a [`goekin-guardrails`](../goekin-guardrails/SKILL.md) (checagem do pedido de mudança antes da autorização). A varredura de segredos e a fala usam o contrato `gss-guard/2` da guardrails, pelo carregador desta skill (veja a seção da guarda); **não copie** o `gss_guard.py` para cá. Nunca exponha chave, token ou dado pessoal.
 
 Pode rodar como **rotina** (por exemplo, uma vez por período de trabalho). Isso fica só na documentação: a skill **não instala** cron, job nem qualquer rotina; ela também não fala com produção e não usa chave real.
 
@@ -24,7 +24,7 @@ Pode rodar como **rotina** (por exemplo, uma vez por período de trabalho). Isso
 - A pessoa pergunta como está a saúde ou a higiene do projeto, ou pede um health check.
 - Uma rotina periódica do projeto.
 
-Não use para revisar um pedido de mudança prestes a entrar no projeto (isso é da `goekin-guardrails`), nem para mapear dívida de longo prazo (isso é da `goekin-tech-debt`).
+Não use para revisar um pedido de mudança que espera a autorização (isso é da `goekin-guardrails`), nem para mapear dívida de longo prazo (isso é da `goekin-tech-debt`).
 
 ## A nota e o plano
 
@@ -39,7 +39,26 @@ O plano lista só o que falta ou está parcial, com uma explicação. A ordem é
 3. ajuste rápido no próprio recorte;
 4. trabalho maior (por exemplo, criar testes ou um backup).
 
-A fala deixa a decisão com a pessoa. Nunca sugira o merge, nunca entre no projeto por conta própria e nunca crie a issue no silêncio.
+A fala deixa a decisão com a pessoa. Não leve a mudança para dentro do projeto por conta própria e nunca crie a issue no silêncio.
+
+## A guarda da fala: contrato gss-guard/2
+
+A fala desta skill não é texto livre. O corpo é um modelo fixo (a nota com a nota de cada item, "não verificado ao vivo" e uma frase da situação) e a última frase é, palavra por palavra, um texto fixo da lista fechada de ações finais (`FinalAction`) do contrato **`gss-guard/2`** da `goekin-guardrails` (`skills/goekin-guardrails/scripts/gss_guard.py`). A lista não tem ação que leve a mudança para dentro do projeto, e a fala não pode montar uma com outras palavras.
+
+| Situação | Ação final (`FinalAction`) | Estado para a guarda |
+| --- | --- | --- |
+| Segredo exposto (`secret`), mesmo com pedido esperando o GO | `rotate_key` | `has_pr=False`, `blocked=True` |
+| Pedido de mudança esperando o GO, sem segredo (`waiting`) | `review_and_go` | `has_pr=True`, `blocked=False` |
+| Há o que melhorar (`improve`) | `ask_ok_create_backlog_issue` | `has_pr=False`, `blocked=False` |
+| Só backup e ambientes parciais, que pedem conferência fora do repositório (`repeat`) | `wait` | `has_pr=False`, `blocked=False` |
+
+Com segredo exposto, a fala não apresenta o pedido esperando o GO: o segredo bloqueia e a última frase é `rotate_key`, nunca o GO. O corpo diz onde está o achado (arquivo, linha e família, nunca o valor) e que, depois de trocar a chave, é preciso tirar do código e do histórico; só apagar não resolve. Sem nada a anotar além do que só se confere fora do repositório, a ação é `wait`: repetir o diagnóstico depois, na próxima rotina.
+
+O `check_health.py` carrega o contrato pelo nome com `get_guard()`, do [`scripts/gss_guard_loader.py`](scripts/gss_guard_loader.py). Esse arquivo é cópia fiel do carregador de referência da guardrails (`skills/goekin-guardrails/references/gss_guard_loader.py`); o `check_skill.py` confere que os dois são iguais byte a byte. O carregador confere nome, versão (2 ou maior), as 17 famílias de segredo e a lista de ações. Se a guardrails não estiver neste checkout, ou vier incompatível, usa o fallback local do mesmo arquivo: as mesmas seis ações com os mesmos textos fixos, mais famílias de segredo (e uma rede genérica), sem exceção de placeholder, e um lint mais largo, sem exceção por negação. O fallback redige mais e acusa mais, nunca menos, e o script avisa uma vez: "gss-guard/2 não encontrado ou incompatível; usando fallback local".
+
+A varredura de segredos usa `find_secrets()` do contrato: as 17 famílias, decidindo placeholder pelo valor, nunca pela linha. A fala é montada por `compose_speech()`, que redige segredos no corpo, recusa uma ação fora da lista ou fora do estado e recusa um corpo que já tenha o GO ou que o lint acuse. O script confere de novo com `check_speech()` e se recusa a imprimir uma fala que quebre a guarda; o checklist e o plano também passam pelo lint e pela redação antes de sair. Caminhos de arquivo só aparecem depois da redação, em uma linha; caminho com o GO ou que o lint acuse vira "um arquivo do recorte". O identificador e o link do pedido esperando o GO passam por filtro (formato, esquema, sem credencial).
+
+O lint de documento do contrato (`lint_document()`) também passa neste SKILL.md, no README desta skill, na linha do índice do README da raiz e nas falas. Ele é de melhor esforço: a garantia vem da lista fechada, não da lista de sinônimos. As regras locais (não mover nem criar issue sem o ok, não criar dentro do período, não marcar concluída, não instalar rotina) continuam valendo no SKILL.md, nas falas e na saída do script.
 
 ## Passo a passo
 
@@ -59,17 +78,17 @@ O script **só lê** e escreve a nota, o checklist e o plano na saída padrão. 
 
 Se já houver um pedido de mudança esperando o GO, passe isso em `--signals` (um JSON temporário **fora** do projeto). O plano coloca um segredo exposto antes desse pedido, e o pedido antes dos demais. Sem arquivo de sinais, o script infere só o que está no recorte.
 
-A saída 0 é um diagnóstico válido, inclusive com nota baixa. A saída 1 é entrada inválida (pasta ausente ou JSON malformado): trate como erro, não invente a nota. Com `--json`, a mesma decisão vem em `score`, `items`, `plan` e `text`.
+A saída 0 é um diagnóstico válido, inclusive com nota baixa. A saída 1 é entrada inválida (pasta ausente ou JSON malformado) ou uma fala que quebraria a guarda: trate como erro, não invente a nota. Com `--json`, a mesma decisão vem em `score`, `items`, `plan`, `situation`, `final_action_id`, `final_action` (o texto fixo) e `text`.
 
 ### 3. Mostrar a nota e o checklist
 
-Fale a nota (indicação, não um selo) e, ao lado, a nota de cada item, o status e a explicação, em linguagem simples. Em backup e em ambientes, diga **não verificado ao vivo**. Modelos estão em [`references/falas.md`](references/falas.md).
+Fale a nota (indicação, não um selo) e, ao lado, a nota de cada item, o status e a explicação, em linguagem simples. Em backup e em ambientes, diga **não verificado ao vivo**. Use o texto do script (ou o equivalente em [`references/falas.md`](references/falas.md)). Não reescreva a última frase; se precisar dizer mais, diga antes dela.
 
 ### 4. Propor o plano e só abrir issue com o ok
 
 Mostre o plano, com o segredo exposto primeiro e, depois, o que está mais perto do fim. Se houver segredo, peça a ela que troque a chave primeiro e depois tire do código e do histórico; só apagar não resolve. Pergunte quais itens a pessoa quer anotar. Sem o ok, não crie issue.
 
-Para cada item aprovado: `save_issue` só em **Backlog**, sem período de trabalho. Se já existir issue cobrindo o mesmo assunto, comente nela; não crie outra. Não mova para a fazer. Se algum item já espera o GO, a próxima ação da pessoa é revisar o pedido e dar o GO se concordar — nunca sugerir o merge.
+Para cada item aprovado: `save_issue` só em **Backlog**, sem período de trabalho. Se já existir issue cobrindo o mesmo assunto, comente nela; não crie outra. Não mova para a fazer. Se algum item já espera o GO e não há segredo exposto, a última frase da fala é o texto fixo de `review_and_go`.
 
 ## Não faça
 
@@ -85,6 +104,21 @@ Para cada item aprovado: `save_issue` só em **Backlog**, sem período de trabal
 ## Critérios de pronto
 
 - A nota vem com o checklist, a nota de cada item e a explicação. Ela é uma indicação, não um selo.
-- O plano de melhoria só vira issue em Backlog com o ok da pessoa. A ação é sempre dela. Segredo exposto vem primeiro; depois, o que está mais perto de terminar. A skill nunca sugere o merge.
-- Nada nesta skill grava no projeto, usa chave real, fala com produção ou instala rotina.
+- O plano de melhoria só vira issue em Backlog com o ok da pessoa. A ação é sempre dela. Segredo exposto vem primeiro; depois, o que está mais perto de terminar.
+- Esta skill não grava no projeto, não usa chave real, não fala com produção e não instala rotina.
+- Toda última frase vem da lista fechada do `gss-guard/2`: `rotate_key` com segredo exposto, `review_and_go` com pedido esperando o GO, e nunca o GO com segredo.
+- O lint de documento passa no SKILL.md, no README da skill, na linha do índice e nas falas.
 - A `goekin-workflow` e a `goekin-explain` são referenciadas pelo nome e pelo contrato, com fallback se a explain não estiver no checkout.
+
+## Testes
+
+Na raiz deste repositório:
+
+```bash
+python3 -m unittest discover -s skills/goekin-health-check/tests -v
+python3 skills/goekin-health-check/scripts/check_skill.py
+python3 skills/goekin-health-check/tests/sabotage.py
+python3 skills/goekin-health-check/tests/sabotage.py --fallback
+```
+
+A suíte cria as pastas temporárias numa pasta de rascunho só dela, apagada no fim; um teste roda a suíte com `TMPDIR` vazio e confere que nada sobrou. As sabotagens rodam no modo módulo (com a `goekin-guardrails` na cópia) e no modo fallback (sem ela).

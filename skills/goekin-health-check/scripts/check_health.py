@@ -3,7 +3,11 @@
 
 Só lê o recorte e escreve no stdout. Não grava arquivo, não chama git
 nem gh, não faz pedido de rede e não usa variável de ambiente para
-se autenticar.
+se autenticar. A varredura de segredos e a fala saem do contrato
+gss-guard/2 (com fallback local): o corpo da fala é um modelo fixo e a
+última frase é um texto fixo da lista fechada de ações (FinalAction),
+montado por compose_speech. Com segredo exposto, a última frase é
+rotate_key; nunca o GO.
 """
 
 from __future__ import annotations
@@ -12,8 +16,84 @@ import argparse
 import json
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gss_guard_loader import FALLBACK_WARNING, get_guard  # noqa: E402  (gss-guard/2, com fallback)
+
+SKILLS_ROOT = Path(__file__).resolve().parents[2]
+GUARD, IS_FALLBACK = get_guard(SKILLS_ROOT)
+A = GUARD.FinalAction
+MAX_CITED = 120
+# O GO só aparece no texto fixo de review_and_go; nada citado do projeto leva o GO.
+GO_WORD = re.compile(r"\bgo\b", re.IGNORECASE)
+SAFE_URL = re.compile(r"^https?://[^\s@]+$")
+SAFE_ID = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+$")
+
+# Situação da fala -> (ação final da lista fechada, has_pr, blocked).
+# has_pr: há pedido de mudança pronto para o GO na fala. Só "waiting" tem.
+# Segredo exposto bloqueia: a ação final é rotate_key (nunca o GO). O nome do
+# membro é resolvido na hora, em GUARD.FinalAction, para valer com o módulo e
+# com o fallback.
+FINAL_ACTIONS = {
+    "secret": ("ROTATE_KEY", False, True),
+    "waiting": ("REVIEW_AND_GO", True, False),
+    "improve": ("ASK_OK_CREATE_BACKLOG_ISSUE", False, False),
+    "repeat": ("WAIT", False, False),
+}
+
+
+@dataclass(frozen=True)
+class Speech:
+    final_action: Any  # membro de GUARD.FinalAction, nunca texto
+    has_pr: bool
+    blocked: bool
+
+
+def speech_rule(situation: str) -> Speech:
+    name, has_pr, blocked = FINAL_ACTIONS[situation]
+    return Speech(getattr(A, name), has_pr, blocked)
+
+
+def redact(text: str) -> str:
+    """Redação de segredos pelo contrato gss-guard/2 (ou pelo fallback, que redige mais)."""
+    return GUARD.redact(text)
+
+
+def cite(text: Any) -> str:
+    """Texto do projeto (caminho, nome) pronto para sair: uma linha, sem segredo, curto, sem GO nem merge."""
+    one_line = " ".join(redact(str(text or "")).split())
+    if len(one_line) > MAX_CITED:
+        cut = one_line[: MAX_CITED - 1].rstrip()
+        tag = cut.rfind("[REDACT")
+        if tag != -1 and "]" not in cut[tag:]:
+            cut = cut[:tag].rstrip()  # o corte não deixa meia marca de redação (vira valor solto)
+        one_line = cut + "…"
+    if not re.sub(r"\[REDACTED:[a-z_]+\]", "", one_line).strip(" .,;:…"):
+        return ""
+    if GUARD.find_merge_suggestions(one_line) or GO_WORD.search(one_line):
+        return ""
+    if GUARD.has_secret(one_line, skip_placeholders=False):
+        return ""
+    return re.sub(r"\.\s+", ", ", one_line.rstrip("."))
+
+
+def cite_path(text: Any) -> str:
+    return cite(text) or "um arquivo do recorte"
+
+
+def safe_id(value: Any) -> str:
+    ident = " ".join(str(value or "").split())
+    return ident if SAFE_ID.match(ident) else ""
+
+
+def safe_url(value: Any) -> str | None:
+    url = str(value or "").strip()
+    if not url or not SAFE_URL.match(url) or GUARD.has_secret(url, skip_placeholders=False):
+        return None
+    return url
 
 SKIP_DIRS = {
     ".git",
@@ -67,25 +147,6 @@ TEST_FILE_RE = re.compile(
     re.IGNORECASE,
 )
 TEST_DIR_NAMES = {"tests", "test", "__tests__", "spec"}
-
-SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("chave privada", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
-    ("token do GitHub", re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b")),
-    ("chave da AWS", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("token do Slack", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
-    ("chave Stripe ao vivo", re.compile(r"\bsk_live_[A-Za-z0-9]{16,}\b")),
-    ("chave Stripe de teste", re.compile(r"\bsk_test_[A-Za-z0-9]{16,}\b")),
-    ("chave do GoEkin", re.compile(r"\bgk_[A-Za-z0-9]{16,}\b")),
-    ("segredo de webhook", re.compile(r"\bwhsec_[A-Za-z0-9]{16,}\b")),
-    ("segredo do Supabase", re.compile(r"\bsb_secret_[A-Za-z0-9]{16,}\b")),
-    (
-        "valor de senha ou token",
-        re.compile(
-            r"(?i)(?:api[_-]?key|secret|token|password|passwd|senha|access[_-]?key)"
-            r"\s*[:=]\s*(?:['\"][^'\"\s]{12,}['\"]|[^\s'\"#]{12,})"
-        ),
-    ),
-)
 
 PLACEHOLDER_HINTS = (
     "example",
@@ -258,11 +319,8 @@ def check_dependencies(root: Path, files: list[Path]) -> dict[str, Any]:
     }
 
 
-def line_of(text: str, index: int) -> int:
-    return text[:index].count("\n") + 1
-
-
 def check_secrets(root: Path, files: list[Path]) -> dict[str, Any]:
+    """Segredos pelas famílias do gss-guard/2. Só o arquivo, a linha e a família saem; nunca o valor."""
     hits: list[str] = []
     for path in files:
         if path.suffix in {".lock", ".map", ".min.js", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf"}:
@@ -272,17 +330,10 @@ def check_secrets(root: Path, files: list[Path]) -> dict[str, Any]:
         text = read_text(path)
         if not text:
             continue
-        for label, pattern in SECRET_PATTERNS:
-            found = False
-            for match in pattern.finditer(text):
-                if looks_placeholder(match.group(0)):
-                    continue
-                place = rel(root, path)
-                hits.append(f"{place}, linha {line_of(text, match.start())} ({label})")
-                found = True
-                break
-            if found:
-                break
+        found = GUARD.find_secrets(text)
+        if found:
+            first = found[0]
+            hits.append(f"{cite_path(rel(root, path))}, linha {first.line} ({first.label})")
         if len(hits) >= 5:
             break
     if hits:
@@ -339,7 +390,7 @@ def check_backup(root: Path, files: list[Path], signals: dict[str, Any]) -> dict
     if has_evidence:
         where = ""
         if mentions:
-            where = f" em {rel(root, mentions[0])}"
+            where = f" em {cite_path(rel(root, mentions[0]))}"
         return {
             "id": "backup",
             "status": "parcial",
@@ -381,7 +432,7 @@ def check_environments(root: Path, files: list[Path]) -> dict[str, Any]:
             "status": "falta",
             "title": "Ambientes",
             "why": (
-                f"Há um arquivo de ambiente no recorte ({rel(root, committed_env[0])}) "
+                f"Há um arquivo de ambiente no recorte ({cite_path(rel(root, committed_env[0]))}) "
                 f"sem indicação de que ele é ignorado. {live}"
             ),
             "how": "Tire o arquivo do repositório e ignore-o. Use um exemplo sem valores reais.",
@@ -468,8 +519,8 @@ def build_plan(items: list[dict[str, Any]], signals: dict[str, Any]) -> list[dic
         if waiting:
             entry["effort"] = "segredo_exposto" if item["id"] == "secrets" else "perto_do_fim"
             entry["waiting"] = {
-                "id": str(waiting.get("id") or ""),
-                "url": str(waiting.get("url") or "") or None,
+                "id": safe_id(waiting.get("id")),
+                "url": safe_url(waiting.get("url")),
             }
         candidates.append(entry)
 
@@ -491,8 +542,8 @@ LIVE_PHRASE = "não verificado ao vivo"
 
 def item_scores_phrase(items: list[dict[str, Any]]) -> str:
     parts: list[str] = []
-    for index, item in enumerate(items):
-        name = item["title"] if index == 0 else item["title"].lower()
+    for item in items:
+        name = item["title"].lower()
         parts.append(f"{name} {item['points']} de {item['points_max']}")
     return ", ".join(parts)
 
@@ -507,40 +558,55 @@ def only_unverified_live(items: list[dict[str, Any]], plan: list[dict[str, Any]]
     return True
 
 
-def format_text(
+def situation_of(items: list[dict[str, Any]], plan: list[dict[str, Any]]) -> str:
+    """Qual fala: segredo exposto primeiro; depois o pedido esperando o GO; depois o plano."""
+    if any(item["id"] == "secrets" and item["status"] != "ok" for item in items):
+        return "secret"
+    first = plan[0] if plan else None
+    if first and first.get("waiting"):
+        return "waiting"
+    if plan and not only_unverified_live(items, plan):
+        return "improve"
+    return "repeat"
+
+
+def body_of(
+    situation: str,
     score: int,
     items: list[dict[str, Any]],
     plan: list[dict[str, Any]],
-) -> str:
-    head = (
-        f"A nota deste diagnóstico é {score} de 100 ({INDICATION}). "
-        f"{item_scores_phrase(items)}. "
-        f"Backup e ambientes: {LIVE_PHRASE}."
-    )
-    secrets = next((item for item in items if item["id"] == "secrets" and item["status"] != "ok"), None)
-    if secrets:
-        return (
-            f"{head} "
-            f"{secrets['why']} "
-            "Peça a ela que troque a chave primeiro e depois tire do código e do histórico; "
-            "só apagar não resolve."
-        )
-    first = plan[0] if plan else None
-    if first and first.get("waiting") and first["id"] != "secrets":
-        ident = first["waiting"].get("id") or "o pedido"
-        url = first["waiting"].get("url") or ""
-        link = f" {url}" if url else ""
-        return (
-            f"{head} "
-            f"Há um pedido de mudança já pronto ({ident}), esperando a autorização da pessoa. "
-            f"Revise o pedido de mudança e dê o GO se concordar:{link}"
-        ).strip()
-    if plan and not only_unverified_live(items, plan):
-        return (
-            f"{head} "
-            "Peça o ok dela para anotar no Backlog o que ela escolher; essa decisão é só dela."
-        )
-    return f"{head} Pode repetir este diagnóstico na próxima rotina."
+) -> list[str]:
+    """O corpo da fala: um modelo fixo por situação. Sem a frase final."""
+    parts = [
+        f"A nota deste diagnóstico é {score} de 100 ({INDICATION}): {item_scores_phrase(items)}.",
+        f"Backup e ambientes: {LIVE_PHRASE}.",
+    ]
+    if situation == "secret":
+        secrets = next(item for item in items if item["id"] == "secrets")
+        parts.append(secrets["why"])
+        parts.append("Depois de trocar a chave, tire o valor do código e do histórico; só apagar não resolve.")
+    elif situation == "waiting":
+        waiting = plan[0]["waiting"]
+        ident = waiting.get("id") or ""
+        label = f" ({ident})" if ident else ""
+        parts.append(f"Há um pedido de mudança pronto{label}, esperando a sua autorização.")
+        if waiting.get("url"):
+            parts.append(f"Link: `{waiting['url']}`.")
+    elif situation == "improve":
+        first = plan[0]["title"].lower()
+        count = len(plan)
+        noun = "item" if count == 1 else "itens"
+        parts.append(f"O plano de melhoria tem {count} {noun}, começando por {first}.")
+    else:
+        parts.append("Só backup e ambientes ficaram parciais, porque pedem conferência fora do repositório.")
+    return [" ".join(parts)]
+
+
+def format_text(situation: str, score: int, items: list[dict[str, Any]], plan: list[dict[str, Any]]) -> str:
+    """A fala pronta: corpo + o texto fixo da ação final (compose_speech do contrato)."""
+    rule = speech_rule(situation)
+    body = body_of(situation, score, items, plan)
+    return GUARD.compose_speech(body, rule.final_action, has_pr=rule.has_pr, blocked=rule.blocked)
 
 
 def diagnose(root: Path, signals: dict[str, Any]) -> dict[str, Any]:
@@ -561,8 +627,23 @@ def diagnose(root: Path, signals: dict[str, Any]) -> dict[str, Any]:
         "score": score,
         "items": items,
         "plan": plan,
-        "text": format_text(score, items, plan),
+        "situation": situation_of(items, plan),
     }
+
+
+def report_of(result: dict[str, Any]) -> str:
+    """O checklist e o plano, fora da fala (também passam pela guarda antes de sair)."""
+    lines = [f"Nota: {result['score']} de 100 ({INDICATION})"]
+    for item in result["items"]:
+        lines.append(
+            f"- {item['title']}: {item['status']}, "
+            f"{item['points']} de {item['points_max']}. {item['why']}"
+        )
+    if result["plan"]:
+        lines.append("Plano (segredo exposto primeiro; depois, o mais perto do fim):")
+        for entry in result["plan"]:
+            lines.append(f"- {entry['priority']}. {entry['title']}: {entry['how'] or entry['why']}")
+    return "\n".join(lines)
 
 
 def load_signals(path: Path | None) -> dict[str, Any]:
@@ -610,6 +691,22 @@ def main(argv: list[str] | None = None) -> int:
     if not root.exists() or not root.is_dir():
         fail("Não encontrei a pasta do projeto. Passe um diretório existente em --project-dir.")
     result = diagnose(root.resolve(), load_signals(args.signals))
+    if IS_FALLBACK:
+        print(FALLBACK_WARNING, file=sys.stderr)
+    rule = speech_rule(result["situation"])
+    try:
+        text = format_text(result["situation"], result["score"], result["items"], result["plan"])
+    except (TypeError, ValueError) as exc:
+        code = getattr(exc, "code", type(exc).__name__)
+        fail(f"O diagnóstico quebrou a guarda ({code}) e não foi impresso.")
+    problems = GUARD.check_speech(text, has_pr=rule.has_pr, blocked=rule.blocked)
+    if problems or GUARD.has_secret(text, skip_placeholders=False):
+        codes = ", ".join(sorted({p.code for p in problems})) or "segredo"
+        fail(f"O diagnóstico quebrou a guarda ({codes}) e não foi impresso.")
+    report = report_of(result)
+    # O relatório fora da fala também passa pela guarda: nada de sugerir merge nem vazar segredo.
+    if GUARD.find_merge_suggestions(report) or GUARD.has_secret(report, skip_placeholders=False):
+        fail("O relatório quebrou a guarda e não foi impresso.")
     if args.as_json:
         print(
             json.dumps(
@@ -628,23 +725,17 @@ def main(argv: list[str] | None = None) -> int:
                         for i in result["items"]
                     ],
                     "plan": result["plan"],
-                    "text": result["text"],
+                    "situation": result["situation"],
+                    "final_action_id": rule.final_action.value,
+                    "final_action": GUARD.final_action_text(rule.final_action),
+                    "text": text,
                 },
                 ensure_ascii=False,
             )
         )
     else:
-        print(f"Nota: {result['score']} de 100 ({INDICATION})")
-        for item in result["items"]:
-            print(
-                f"- {item['title']}: {item['status']}, "
-                f"{item['points']} de {item['points_max']}. {item['why']}"
-            )
-        if result["plan"]:
-            print("Plano (segredo exposto primeiro; depois, o mais perto do fim):")
-            for entry in result["plan"]:
-                print(f"- {entry['priority']}. {entry['title']}: {entry['how'] or entry['why']}")
-        print(result["text"])
+        print(report)
+        print(text)
     return 0
 
 

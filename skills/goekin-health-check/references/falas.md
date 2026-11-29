@@ -1,21 +1,29 @@
 # Falas da goekin-health-check
 
-Siga o contrato da [`goekin-explain`](../../goekin-explain/SKILL.md): duas a cinco frases curtas, a última é a próxima ação, sem jargão. Se a explain ainda não estiver neste checkout, mantenha o mesmo contrato. Não use "merge", "PR", "CI", "ciclo" ou "deploy". Diga "nota", "checklist", "plano de melhoria", "autorização", "GO", "Backlog" e "a fazer".
+Siga o contrato da [`goekin-explain`](../../goekin-explain/SKILL.md): duas a cinco frases curtas, a última é a próxima ação, sem jargão. Não use `merge`, `PR`, `CI`, `ciclo` ou `deploy`. Diga "nota", "checklist", "plano de melhoria", "autorização", "GO", "Backlog" e "a fazer".
 
-Nenhuma fala manda entrar no projeto, sugerir o merge, marcar a issue como concluída, criar issue sem o ok ou mover para a fazer sem pedir à pessoa. A ação é sempre dela. Segredo exposto vem primeiro; depois, o que está mais perto de terminar. A nota é uma indicação, não um selo, e sempre vem com a nota de cada item. Backup e ambientes: não verificado ao vivo.
+Nunca exponha chave, token ou dado pessoal: a fala mostra só o arquivo, a linha e a família do achado, nunca o valor. A nota é uma indicação, não um selo, e sempre vem com a nota de cada item. Backup e ambientes: não verificado ao vivo. Todas as falas seguem o contrato `gss-guard/2`: o corpo é o modelo fixo abaixo e a última frase é, palavra por palavra, um texto fixo da lista fechada de ações (`FinalAction`). O `check_health.py` monta a fala com `compose_speech`; ninguém escreve a última frase à mão. Cada título diz a situação e a ação final da lista, entre parênteses. Os exemplos usam recortes sintéticos, o pedido GOE-10 e um token de teste em `src/app.py`, e são exatamente a saída do script.
 
-## Melhor recorte no repositório
+## Melhor recorte no repositório (repeat → wait)
 
-A nota deste diagnóstico é 80 de 100 (indicação, não um selo). Testes 2 de 2, dependências 2 de 2, segredos 2 de 2, backup 1 de 2, ambientes 1 de 2. Backup e ambientes: não verificado ao vivo. Pode repetir este diagnóstico na próxima rotina.
+A nota deste diagnóstico é 80 de 100 (indicação, não um selo): testes 2 de 2, dependências 2 de 2, segredos 2 de 2, backup 1 de 2, ambientes 1 de 2. Backup e ambientes: não verificado ao vivo. Só backup e ambientes ficaram parciais, porque pedem conferência fora do repositório.
 
-## Há o que melhorar
+Espere o que está pendente acontecer e repita a verificação depois.
 
-A nota deste diagnóstico é 60 de 100 (indicação, não um selo). Testes 0 de 2, dependências 2 de 2, segredos 2 de 2, backup 1 de 2, ambientes 1 de 2. Backup e ambientes: não verificado ao vivo. Peça o ok dela para anotar no Backlog o que ela escolher; essa decisão é só dela.
+## Há o que melhorar (improve → ask_ok_create_backlog_issue)
 
-## Já existe pedido esperando o GO
+A nota deste diagnóstico é 60 de 100 (indicação, não um selo): testes 0 de 2, dependências 2 de 2, segredos 2 de 2, backup 1 de 2, ambientes 1 de 2. Backup e ambientes: não verificado ao vivo. O plano de melhoria tem 3 itens, começando por ambientes.
 
-A nota deste diagnóstico é 60 de 100 (indicação, não um selo). Testes 0 de 2, dependências 2 de 2, segredos 2 de 2, backup 1 de 2, ambientes 1 de 2. Backup e ambientes: não verificado ao vivo. Há um pedido de mudança já pronto, esperando a autorização da pessoa. Revise o pedido de mudança e dê o GO se concordar: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+Me dê o ok para criar a issue em Backlog, sem período de trabalho, se concordar.
 
-## Achado que parece segredo
+## Já existe pedido esperando o GO (waiting → review_and_go)
 
-A nota deste diagnóstico é 60 de 100 (indicação, não um selo). Testes 2 de 2, dependências 2 de 2, segredos 0 de 2, backup 1 de 2, ambientes 1 de 2. Há um valor que parece segredo em src/app.py, linha 1; o relatório não mostra esse valor. Backup e ambientes: não verificado ao vivo. Peça a ela que troque a chave primeiro e depois tire do código e do histórico; só apagar não resolve.
+A nota deste diagnóstico é 60 de 100 (indicação, não um selo): testes 0 de 2, dependências 2 de 2, segredos 2 de 2, backup 1 de 2, ambientes 1 de 2. Backup e ambientes: não verificado ao vivo. Há um pedido de mudança pronto (GOE-10), esperando a sua autorização. Link: `https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10`.
+
+Revise e dê o GO, se estiver de acordo.
+
+## Achado que parece segredo (secret → rotate_key)
+
+A nota deste diagnóstico é 40 de 100 (indicação, não um selo): testes 0 de 2, dependências 2 de 2, segredos 0 de 2, backup 1 de 2, ambientes 1 de 2. Backup e ambientes: não verificado ao vivo. Há um valor que parece segredo em src/app.py, linha 1 (token do GitHub); o relatório não mostra esse valor. Depois de trocar a chave, tire o valor do código e do histórico; só apagar não resolve.
+
+Peça para trocar a chave exposta e repetir a verificação.
