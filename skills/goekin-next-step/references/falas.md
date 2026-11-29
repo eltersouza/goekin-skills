@@ -1,8 +1,8 @@
 # Falas da goekin-next-step
 
-Siga o contrato da [`goekin-explain`](../../goekin-explain/SKILL.md): duas a cinco frases curtas, a última é a próxima ação, sem jargão. Se a explain ainda não estiver neste checkout, mantenha o mesmo contrato. Não use "merge", "PR", "CI", "ciclo" ou "deploy". Diga "entrar no projeto", "autorização", "revisão", "período atual", "a fazer" e "em andamento".
+Siga o contrato da [`goekin-explain`](../../goekin-explain/SKILL.md): duas a cinco frases curtas, a última é a próxima ação, sem jargão. Se a explain ainda não estiver neste checkout, mantenha o mesmo contrato. Não use "merge", "PR", "CI", "ciclo" ou "deploy". Diga "pedido de mudança", "autorização", "GO", "revisão", "período atual", "a fazer" e "em andamento".
 
-Nenhuma fala manda entrar no projeto, marcar a issue como concluída, criar issue sem o ok ou mover para a fazer sem pedir à pessoa.
+Nunca exponha chave, token ou dado pessoal. Todas as falas passam na guarda do contrato `gss-guard/1`: nenhuma sugere juntar a mudança ao projeto, marcar a issue como concluída, criar issue sem o ok ou mover para a fazer sem pedir à pessoa. Só a fala do pedido de mudança pronto termina com "Revise e dê o GO"; com bloqueio, a última frase é a correção.
 
 ## Continuar o que já está em andamento
 
@@ -12,9 +12,13 @@ A GOE-10 já está em andamento: corrigir o login. Continue nela: https://goekin
 
 A GOE-10 está em andamento, mas espera a GOE-9. Fale com quem pode liberar essa trava: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
 
-## Pedir autorização para entrar no projeto
+## Pedir o GO no pedido de mudança
 
-A revisão da GOE-10 já está pronta e espera a sua autorização para entrar no projeto. Revise o pedido de mudança e dê o GO se concordar: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+A revisão da GOE-10 já está pronta e o pedido de mudança espera a sua autorização. Revise e dê o GO no pedido de mudança, se concordar: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+
+## Pedido de mudança pronto, mas travado
+
+A revisão da GOE-10 está pronta, mas o pedido de mudança espera a GOE-9. Peça para resolver essa trava; a autorização fica para depois: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
 
 ## Começar o item a fazer
 

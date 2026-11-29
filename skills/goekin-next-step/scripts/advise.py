@@ -2,16 +2,28 @@
 """Indica a próxima ação no board, uma só, com o motivo.
 
 Só lê o retrato em JSON e escreve no stdout. Não grava arquivo, não
-chama git nem gh, e não move issue por conta própria.
+chama git nem gh, e não move issue por conta própria. A fala passa pela
+guarda do contrato gss-guard/1: com o pedido de mudança esperando o GO, a
+última frase é "revise e dê o GO"; com bloqueio, é a correção.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gss_guard_loader import get_guard  # noqa: E402  (contrato gss-guard/1, com fallback)
+
+GUARD = get_guard()
+GO_CLOSING = "Revise e dê o GO no pedido de mudança, se concordar"
+MAX_CITED = 120
+SAFE_URL = re.compile(r"^https?://[^\s@]+$")
+SAFE_ID = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+$")
 
 PRIORITY_RANK = {
     "urgent": 1,
@@ -43,11 +55,54 @@ ACTIONS = (
     "continue",
     "unblock",
     "ask_authorization",
+    "unblock_review",
     "start",
     "wait_review",
     "ask_to_move",
     "nothing",
 )
+
+
+# (tem pedido de mudança na fala, bloqueado): só o pedido pronto e livre pede o GO.
+# Nos outros ramos o GO não aparece: a última frase é a próxima ação ou a correção.
+SPEECH_RULES = {
+    "ask_authorization": (True, False),
+    "unblock_review": (True, True),
+    "wait_review": (True, True),
+}
+
+
+def speech_rule(action: str) -> tuple[bool, bool]:
+    return SPEECH_RULES.get(action, (False, True))
+
+
+def redact(text: str) -> str:
+    """Redação de segredos pelo contrato gss-guard/1 (ou pelo fallback, que redige mais)."""
+    return GUARD.module.redact(text)
+
+
+def cite(text: Any) -> str:
+    """Texto do board pronto para a fala: uma linha, sem segredo, curto e sem sugerir merge."""
+    one_line = " ".join(redact(str(text or "")).split())
+    if len(one_line) > MAX_CITED:
+        one_line = one_line[: MAX_CITED - 1].rstrip() + "…"
+    if not re.sub(r"\[REDACTED:[a-z_]+\]", "", one_line).strip(" .,;:"):
+        return ""
+    if GUARD.module.find_merge_suggestions(one_line):
+        return ""
+    return re.sub(r"\.\s+", ", ", one_line.rstrip("."))
+
+
+def safe_id(value: Any) -> str:
+    ident = " ".join(str(value or "").split())
+    return ident if SAFE_ID.match(ident) else ""
+
+
+def safe_url(value: Any) -> str | None:
+    url = str(value or "").strip()
+    if not url or not SAFE_URL.match(url) or GUARD.module.has_secret(url, skip_placeholders=False):
+        return None
+    return url
 
 
 def fail(message: str, code: int = 1) -> None:
@@ -90,8 +145,8 @@ def blocker_id(issue: dict[str, Any]) -> str:
         return ""
     first = blocked[0]
     if isinstance(first, dict):
-        return str(first.get("id") or first.get("identifier") or "")
-    return str(first)
+        return safe_id(first.get("id") or first.get("identifier"))
+    return safe_id(first)
 
 
 def rank(issue: dict[str, Any]) -> tuple[int, str]:
@@ -142,11 +197,13 @@ def decide(board: dict[str, Any]) -> dict[str, Any]:
 
     unblocked_progress = [i for i in buckets["in_progress"] if not is_blocked(i)]
     blocked_progress = [i for i in buckets["in_progress"] if is_blocked(i)]
-    ready = [
+    waiting_go = [
         i
         for i in buckets["review"]
         if str(i.get("waiting") or "") == "authorization"
     ]
+    ready = [i for i in waiting_go if not is_blocked(i)]
+    ready_blocked = [i for i in waiting_go if is_blocked(i)]
     todos = [
         i
         for i in buckets["todo"]
@@ -157,7 +214,7 @@ def decide(board: dict[str, Any]) -> dict[str, Any]:
         for i in buckets["todo"]
         if in_period(i, has_cycle) and is_blocked(i)
     ]
-    other_review = [i for i in buckets["review"] if i not in ready]
+    other_review = [i for i in buckets["review"] if i not in waiting_go]
 
     chosen = pick(ready)
     if chosen:
@@ -165,6 +222,15 @@ def decide(board: dict[str, Any]) -> dict[str, Any]:
             "ask_authorization",
             chosen,
             "a revisão já está pronta e espera a sua autorização",
+        )
+
+    chosen = pick(ready_blocked)
+    if chosen:
+        other = blocker_id(chosen) or "outra issue"
+        return build(
+            "unblock_review",
+            chosen,
+            f"a revisão está pronta, mas o pedido de mudança espera a {other}",
         )
 
     chosen = pick(unblocked_progress)
@@ -198,7 +264,7 @@ def decide(board: dict[str, Any]) -> dict[str, Any]:
             f"ela está na fila, mas espera a {other}",
         )
 
-    chosen = pick(other_review) or pick(ready)
+    chosen = pick(other_review)
     if chosen:
         return build("wait_review", chosen, "não há outro item a fazer agora")
 
@@ -207,7 +273,7 @@ def decide(board: dict[str, Any]) -> dict[str, Any]:
         return build(
             "ask_to_move",
             chosen,
-            "é a de maior prioridade no Backlog, e o período atual não tem item a fazer",
+            "é a de maior prioridade no Backlog e o período atual não tem item a fazer",
         )
 
     return {
@@ -220,15 +286,16 @@ def decide(board: dict[str, Any]) -> dict[str, Any]:
 
 
 def build(action: str, issue: dict[str, Any], reason: str) -> dict[str, Any]:
-    ident = str(issue["id"])
-    url = str(issue.get("url") or "").strip() or None
+    ident = safe_id(issue["id"]) or "issue indicada"
+    url = safe_url(issue.get("url"))
+    title = cite(issue.get("title"))
     return {
         "action": action,
         "issue": ident,
         "url": url,
         "reason": reason,
-        "title": str(issue.get("title") or "").strip(),
-        "text": format_text(action, ident, url, reason, str(issue.get("title") or "").strip()),
+        "title": title,
+        "text": format_text(action, ident, url, reason, title),
     }
 
 
@@ -240,37 +307,30 @@ def format_text(
     title: str = "",
 ) -> str:
     label = f"{ident}: {title}" if ident and title else (ident or "")
-    link = f" {url}" if url else ""
+
+    def close(next_action: str) -> str:
+        return f"{next_action}: {url}" if url else f"{next_action}."
+
     if action == "continue":
-        return (
-            f"A {label} já está em andamento. Motivo: {reason}. "
-            f"Continue nela:{link}"
-        ).strip()
+        return f"A {label} já está em andamento. Motivo: {reason}. " + close("Continue nela")
     if action == "unblock":
-        return (
-            f"A {label} não pode seguir agora. Motivo: {reason}. "
-            f"Fale com quem pode liberar essa trava:{link}"
-        ).strip()
+        return f"A {label} não pode seguir agora. Motivo: {reason}. " + close("Fale com quem pode liberar essa trava")
     if action == "ask_authorization":
+        return f"A revisão da {label} já está pronta. Motivo: {reason}. " + close(GO_CLOSING)
+    if action == "unblock_review":
         return (
-            f"A revisão da {label} já está pronta. Motivo: {reason}. "
-            f"Revise o pedido de mudança e dê o GO se concordar:{link}"
-        ).strip()
+            f"A revisão da {label} está pronta, mas o pedido de mudança está travado. Motivo: {reason}. "
+            + close("Peça para resolver essa trava; a autorização fica para depois")
+        )
     if action == "start":
-        return (
-            f"A {label} é o próximo item. Motivo: {reason}. "
-            f"Comece por ela:{link}"
-        ).strip()
+        return f"A {label} é o próximo item. Motivo: {reason}. " + close("Comece por ela")
     if action == "wait_review":
-        return (
-            f"A {label} está em revisão. Motivo: {reason}. "
-            f"Acompanhe essa revisão:{link}"
-        ).strip()
+        return f"A {label} está em revisão. Motivo: {reason}. " + close("Acompanhe essa revisão")
     if action == "ask_to_move":
         return (
-            f"O período atual não tem item a fazer. Motivo: {reason}. "
-            f"Peça o ok dela para mover essa issue para a fazer; mover para a fazer é decisão dela:{link}"
-        ).strip()
+            f"O período atual não tem item a fazer. A {label} é a de maior prioridade no Backlog. "
+            + close("Peça o ok dela para mover essa issue para a fazer; mover para a fazer é decisão dela")
+        )
     return (
         "Não há item no board para indicar agora. "
         "Se precisar de uma issue nova, peça o ok da pessoa e crie só em Backlog, "
@@ -300,6 +360,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     result = decide(load_board(args.board))
+    GUARD.warn_once()
+    has_pr, blocked = speech_rule(result["action"])
+    problems = GUARD.module.check_speech(result["text"], has_pr=has_pr, blocked=blocked)
+    if problems or GUARD.module.has_secret(result["text"], skip_placeholders=False):
+        codes = ", ".join(sorted({p.code for p in problems})) or "segredo"
+        fail(f"A indicação quebrou a guarda ({codes}) e não foi impressa.")
     if args.as_json:
         payload = {
             "action": result["action"],

@@ -13,7 +13,7 @@ description: Olha o board, o período de trabalho e os pedidos de mudança, e re
 
 Esta skill **só lê e indica**. Ela olha o board, o período de trabalho e os pedidos de mudança, e devolve **uma** ação, com o link da issue e o motivo, em linguagem simples. Não substitui a [`goekin-refine-backlog`](../goekin-refine-backlog/SKILL.md) (faxina do board), a [`goekin-plan-cycle`](../goekin-plan-cycle/SKILL.md) (o que entra no período) nem a [`goekin-monitor-cycle`](../goekin-monitor-cycle/SKILL.md) (saúde do período). Também não é a [`goekin-standup`](../goekin-standup/SKILL.md), que resume o que andou.
 
-Segue a [`goekin-workflow`](../goekin-workflow/SKILL.md): **não move nada para a fazer sem ordem humana**, não entra no projeto, não marca a issue como concluída e não cria issue sem o ok da pessoa. As falas seguem o contrato da [`goekin-explain`](../goekin-explain/SKILL.md): frases curtas, sem jargão, uma próxima ação. Se a explain ainda não estiver neste checkout, mantenha o mesmo contrato.
+Segue a [`goekin-workflow`](../goekin-workflow/SKILL.md): **não move nada para a fazer sem ordem humana**, não junta a mudança ao projeto, não marca a issue como concluída e não cria issue sem o ok da pessoa. As falas seguem o contrato da [`goekin-explain`](../goekin-explain/SKILL.md): frases curtas, sem jargão, uma próxima ação. Se a explain ainda não estiver neste checkout, mantenha o mesmo contrato.
 
 ## Quando usar
 
@@ -26,7 +26,7 @@ Não use para limpar o Backlog, planejar o período, diagnosticar o ritmo do tim
 
 Uma ação, nunca uma lista. A regra é terminar primeiro o que está mais perto do fim. A ordem abaixo é fixa — o script aplica exatamente isto:
 
-1. **Pedir o GO** quando a revisão já está pronta e a mudança espera autorização para entrar no projeto. A ação é da pessoa (por exemplo, revisar o pedido e dar o GO se concordar). Não entre no projeto por conta própria e não sugira o merge.
+1. **Pedir o GO** quando a revisão já está pronta e o pedido de mudança espera a autorização. A ação é da pessoa: a última frase é "Revise e dê o GO no pedido de mudança, se concordar". Se esse pedido estiver travado (espera outra issue), a última frase é a correção (resolver a trava) e o GO não aparece. Esta skill não junta a mudança ao projeto e não sugere isso com nenhuma palavra.
 2. **Continuar** o que já está em andamento e não está travado (se houver mais de um, o de maior prioridade).
 3. **Destravar** o que já está em andamento, mas espera outra issue.
 4. **Começar** o item a fazer de maior prioridade no período atual (ou, se o time não usa período, o de maior prioridade na fila).
@@ -35,7 +35,17 @@ Uma ação, nunca uma lista. A regra é terminar primeiro o que está mais perto
 7. **Pedir para mover** do Backlog para a fazer, indicando a de maior prioridade. Peça o ok da pessoa e diga com todas as letras que mover para a fazer é decisão dela. Esta skill **não move sozinha**.
 8. **Nada no board:** diga isso. Se precisar de issue nova, peça o ok e crie só em Backlog, sem período de trabalho.
 
+Com o pedido de mudança pronto e livre, a última frase é o GO. Em todos os outros ramos, inclusive os genéricos (continuar, destravar, começar, acompanhar, pedir para mover, nada no board), o GO não aparece e a última frase é a próxima ação ou a correção.
+
 Prioridade: urgente, alta, média, baixa, nenhuma. Empate: o identificador da issue, em ordem. Issues concluídas ou canceladas ficam de fora. Item travado não entra como "começar".
+
+## A guarda da fala: contrato gss-guard/1
+
+Nenhuma fala desta skill sugere juntar a mudança ao projeto, com nenhuma palavra (mesclar, integrar, subir para a main, liberar a entrada, aprovar e publicar, land, ship, squash e as demais formas do contrato). Também não manda mover issue sem o ok, criar issue sem o ok, criar issue dentro do período de trabalho nem marcar a issue concluída.
+
+A regra vem do contrato **`gss-guard/1`** da `goekin-guardrails` (`skills/goekin-guardrails/scripts/gss_guard.py`). Esta skill carrega o módulo pelo nome, com `load_gss_guard()` em [`scripts/gss_guard_loader.py`](scripts/gss_guard_loader.py), e confere o contrato. Se a guardrails não estiver neste checkout, usa o fallback local do mesmo arquivo: mesmos nomes e formatos (`redact` devolve `[REDACTED:<família>]`, `check_speech` devolve `merge_suggestion`, `missing_go_action` ou `go_while_blocked`), mais restritivo, e avisa "gss-guard/1 não encontrado; usando fallback local". O fallback redige mais, nunca menos.
+
+O `advise.py` passa toda indicação pela guarda e se recusa a imprimir uma que a quebre. Só o pedido de mudança pronto e livre conta como "com PR, sem bloqueio"; o pedido travado e o que ainda espera a revisão contam como "com bloqueio" (a última frase é a correção ou o acompanhamento, nunca o GO).
 
 ## Passo a passo
 
@@ -57,7 +67,7 @@ Não altere status, não comente, não abra issue e não grave esse retrato no r
 
 ### 3. Montar a indicação
 
-Some o retrato com o script desta skill. Ele **só lê** o JSON e escreve a resposta na saída padrão. Não grava nada no repositório. Não chama `git merge`, `git push`, `gh pr merge` nem `save_issue`.
+Some o retrato com o script desta skill. Ele **só lê** o JSON e escreve a resposta na saída padrão. Não grava nada no repositório. Não chama `git merge` nem `git push` nem `gh pr merge` nem `save_issue`.
 
 ```bash
 python3 skills/goekin-next-step/scripts/advise.py --board /tmp/board.json
@@ -65,13 +75,13 @@ python3 skills/goekin-next-step/scripts/advise.py --board /tmp/board.json
 
 O JSON tem `cycle` (o nome do período, ou `null`) e `issues`. Cada issue leva `id`, `title`, `url`, `statusType` (`started`, `unstarted`, `backlog`, `completed`, `canceled`), `review` (verdadeiro na revisão), `priority` (`urgent`, `high`, `medium`, `low`, `none`), `blockedBy` (lista de ids), `inCycle` e, se couber, `waiting` (`authorization` ou `review`).
 
-A saída 0 é uma indicação válida, inclusive "nada no board". A saída 1 é entrada inválida (arquivo ausente ou malformado): trate como erro, não invente a próxima ação. Com `--json`, a mesma decisão vem em `action`, `issue`, `url`, `reason` e `text`.
+A saída 0 é uma indicação válida, inclusive "nada no board". A saída 1 é entrada inválida (arquivo ausente ou malformado) ou fala recusada pela guarda: trate como erro, não invente a próxima ação. O título, o link e as travas vindos do board só entram na fala depois da redação de segredos, em uma linha; título que quebre a guarda não é citado, e link com credencial é omitido. Com `--json`, a mesma decisão vem em `action`, `issue`, `url`, `reason` e `text`.
 
 ### 4. Falar com a pessoa
 
 Use o texto do script (ou o equivalente em [`references/falas.md`](references/falas.md)). Uma ação, o link da issue quando houver, e o motivo.
 
-Não comece o trabalho no silêncio, não mova a issue, não entre no projeto, não marque como concluída e não crie issue sem o ok. Se a pessoa disser para executar a ação, aí sim passe para a skill de execução (por exemplo a [`goekin-implement-issue`](../goekin-implement-issue/SKILL.md)), que é quem move para em andamento ao começar.
+Não comece o trabalho no silêncio, não mova a issue, não junte a mudança ao projeto, não marque como concluída e não crie issue sem o ok. Se a pessoa disser para executar a ação, aí sim passe para a skill de execução (por exemplo a [`goekin-implement-issue`](../goekin-implement-issue/SKILL.md)); o status da issue fica com ela.
 
 ## Não faça
 
@@ -84,5 +94,16 @@ Não comece o trabalho no silêncio, não mova a issue, não entre no projeto, n
 ## Critérios de pronto
 
 - A resposta é uma única ação, com o link da issue (quando houver) e o motivo, em linguagem simples.
-- Nada nesta skill move issue para a fazer, entra no projeto, marca concluída, cria issue sem o ok ou grava no repositório.
+- Esta skill não move issue para a fazer, não junta a mudança ao projeto, não marca concluída, não cria issue sem o ok e não grava no repositório.
+- Com o pedido de mudança pronto e livre, a última frase é "Revise e dê o GO no pedido de mudança, se concordar"; com bloqueio, é a correção.
 - A `goekin-workflow` e a `goekin-explain` são referenciadas pelo nome e pelo contrato, com fallback se a explain não estiver no checkout.
+
+## Testes
+
+Na raiz deste repositório:
+
+```bash
+python3 -m unittest discover -s skills/goekin-next-step/tests -v
+python3 skills/goekin-next-step/scripts/check_skill.py
+python3 skills/goekin-next-step/tests/sabotage.py
+```
