@@ -121,6 +121,11 @@ class ContratoTest(unittest.TestCase):
         self.assertRegex(plain, r"não estiver(?:em)? neste checkout")
         self.assertRegex(plain.lower(), r"nunca sug(e|i)re o merge")
         self.assertIn("mais perto do fim", plain)
+        self.assertIn("indicação, não um selo", plain)
+        self.assertIn("não verificado ao vivo", plain)
+        self.assertIn("segredo exposto", plain)
+        self.assertIn("só apagar não resolve", plain)
+        self.assertIn("não instala", plain)
 
 
 class PassoAPassoTest(unittest.TestCase):
@@ -145,19 +150,25 @@ class FalasTest(unittest.TestCase):
 
 
 class DiagnoseTest(unittest.TestCase):
-    def test_projeto_saudavel_nota_100(self) -> None:
+    def test_projeto_com_evidencia_no_repo_nao_chega_a_100(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project = healthy_project(Path(tmp) / "proj")
             result = run_check("--json", project=project)
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(result.stdout)
-        self.assertEqual(data["score"], 100)
         statuses = {i["id"]: i["status"] for i in data["items"]}
         self.assertEqual(set(statuses), {"tests", "dependencies", "secrets", "backup", "environments"})
-        self.assertTrue(all(s == "ok" for s in statuses.values()), statuses)
-        self.assertEqual(data["plan"], [])
-        self.assertIn("100 de 100", data["text"])
+        self.assertEqual(statuses["tests"], "ok")
+        self.assertEqual(statuses["dependencies"], "ok")
+        self.assertEqual(statuses["secrets"], "ok")
+        self.assertEqual(statuses["backup"], "parcial")
+        self.assertEqual(statuses["environments"], "parcial")
+        self.assertEqual(data["score"], 80)
+        self.assertIn("80 de 100", data["text"])
+        self.assertIn("indicação, não um selo", data["text"])
         self.assertIn("Pode repetir este diagnóstico", data["text"])
+        self._assert_item_scores(data)
+        self._assert_not_live(data)
 
     def test_sem_testes_baixa_a_nota_e_entra_no_plano(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -174,6 +185,28 @@ class DiagnoseTest(unittest.TestCase):
         self.assertTrue(any(p["id"] == "tests" for p in data["plan"]))
         self.assertIn("Peça o ok dela", data["text"])
         self.assertIn("decisão é só dela", data["text"])
+        self._assert_item_scores(data)
+        self._assert_not_live(data)
+
+    def _assert_item_scores(self, data: dict) -> None:
+        text = data["text"]
+        self.assertIn("indicação, não um selo", text)
+        for item in data["items"]:
+            points = item["points"]
+            title = item["title"]
+            self.assertEqual(points, {"ok": 2, "parcial": 1, "falta": 0}[item["status"]])
+            self.assertEqual(item["points_max"], 2)
+            self.assertRegex(
+                text,
+                rf"{title} {points} de 2|{title.lower()} {points} de 2",
+            )
+
+    def _assert_not_live(self, data: dict) -> None:
+        self.assertIn("não verificado ao vivo", data["text"])
+        for item in data["items"]:
+            if item["id"] in {"backup", "environments"}:
+                self.assertIn("não verificado ao vivo", item["why"])
+                self.assertNotEqual(item["status"], "ok", item)
 
     def test_segredo_e_redigido_e_nao_ecoado(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -188,14 +221,22 @@ class DiagnoseTest(unittest.TestCase):
         secrets = next(i for i in data["items"] if i["id"] == "secrets")
         self.assertEqual(secrets["status"], "falta")
         self.assertIn("não mostra esse valor", secrets["why"])
+        self.assertIn("src/leak.py, linha 1", secrets["why"])
+        self.assertNotIn(SECRET, secrets["why"])
         self.assertIn("parece segredo", data["text"])
+        self.assertIn("troque a chave primeiro", data["text"].lower())
+        self.assertIn("só apagar não resolve", data["text"])
         self.assertNotRegex(data["text"].lower(), r"\bmerge\b")
+        self._assert_item_scores(data)
+        self._assert_not_live(data)
 
-    def test_pedido_esperando_go_vem_primeiro_e_nao_sugere_merge(self) -> None:
+    def test_segredo_exposto_vem_antes_do_pedido_esperando_go(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project = healthy_project(Path(tmp) / "proj")
             (project / "src" / "leak.py").write_text(
-                f"token = '{SECRET}'\n", encoding="utf-8"
+                "print('ok')\n"
+                f"token = '{SECRET}'\n",
+                encoding="utf-8",
             )
             (project / "tests" / "test_app.py").unlink()
             (project / "tests").rmdir()
@@ -213,15 +254,60 @@ class DiagnoseTest(unittest.TestCase):
                 },
             )
         data = json.loads(result.stdout)
+        blob = result.stdout + result.stderr
+        self.assertNotIn(SECRET, blob)
         self.assertGreaterEqual(len(data["plan"]), 2)
+        self.assertEqual(data["plan"][0]["id"], "secrets")
+        self.assertEqual(data["plan"][0]["effort"], "segredo_exposto")
+        self.assertIn("src/leak.py, linha 2", data["plan"][0]["why"])
+        self.assertIn("só apagar o valor não resolve", data["plan"][0]["how"])
+        tests_entry = next(p for p in data["plan"] if p["id"] == "tests")
+        self.assertEqual(tests_entry["effort"], "perto_do_fim")
+        self.assertEqual(tests_entry["waiting"]["id"], "GOE-10")
+        self.assertLess(
+            [p["id"] for p in data["plan"]].index("secrets"),
+            [p["id"] for p in data["plan"]].index("tests"),
+            data["plan"],
+        )
+        self.assertIn("troque a chave primeiro", data["text"].lower())
+        self.assertIn("só apagar não resolve", data["text"])
+        self.assertNotIn("dê o GO se concordar", data["text"])
+        self.assertNotRegex(data["text"].lower(), r"\bmerge\b")
+        self.assertNotRegex(data["text"].lower(), r"fa[cç]a o merge")
+        self._assert_item_scores(data)
+        self._assert_not_live(data)
+
+    def test_pedido_esperando_go_vem_antes_de_ajuste_quando_nao_ha_segredo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = healthy_project(Path(tmp) / "proj")
+            (project / "tests" / "test_app.py").unlink()
+            (project / "tests").rmdir()
+            (project / "package-lock.json").unlink()
+            result = run_check(
+                "--json",
+                project=project,
+                signals={
+                    "waiting_authorization": [
+                        {
+                            "id": "GOE-10",
+                            "url": "https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10",
+                            "about": "tests",
+                        }
+                    ]
+                },
+            )
+        data = json.loads(result.stdout)
         self.assertEqual(data["plan"][0]["id"], "tests")
         self.assertEqual(data["plan"][0]["effort"], "perto_do_fim")
         self.assertEqual(data["plan"][0]["waiting"]["id"], "GOE-10")
-        # secrets is rapido, should come after waiting GO
+        ids = [p["id"] for p in data["plan"]]
+        if "dependencies" in ids:
+            self.assertLess(ids.index("tests"), ids.index("dependencies"), data["plan"])
         self.assertIn("dê o GO se concordar", data["text"])
         self.assertIn("GOE-10", data["text"])
         self.assertNotRegex(data["text"].lower(), r"\bmerge\b")
-        self.assertNotRegex(data["text"].lower(), r"fa[cç]a o merge")
+        self._assert_item_scores(data)
+        self._assert_not_live(data)
 
     def test_ajuste_rapido_vem_antes_de_trabalho_maior(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

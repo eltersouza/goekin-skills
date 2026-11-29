@@ -258,6 +258,10 @@ def check_dependencies(root: Path, files: list[Path]) -> dict[str, Any]:
     }
 
 
+def line_of(text: str, index: int) -> int:
+    return text[:index].count("\n") + 1
+
+
 def check_secrets(root: Path, files: list[Path]) -> dict[str, Any]:
     hits: list[str] = []
     for path in files:
@@ -268,16 +272,16 @@ def check_secrets(root: Path, files: list[Path]) -> dict[str, Any]:
         text = read_text(path)
         if not text:
             continue
-        # skip obvious example filenames somewhat, but still scan; placeholders ignored per match
         for label, pattern in SECRET_PATTERNS:
+            found = False
             for match in pattern.finditer(text):
                 if looks_placeholder(match.group(0)):
                     continue
                 place = rel(root, path)
-                hits.append(f"{place} ({label})")
+                hits.append(f"{place}, linha {line_of(text, match.start())} ({label})")
+                found = True
                 break
-            if hits and hits[-1].startswith(rel(root, path)):
-                # one hit per file is enough for the checklist
+            if found:
                 break
         if len(hits) >= 5:
             break
@@ -289,11 +293,14 @@ def check_secrets(root: Path, files: list[Path]) -> dict[str, Any]:
             "status": "falta",
             "title": "Segredos",
             "why": (
-                f"Há um valor que parece segredo em {where}{extra}. "
-                "O relatório não mostra esse valor."
+                f"Há um valor que parece segredo em {where}{extra}; "
+                "o relatório não mostra esse valor."
             ),
-            "how": "Tire o valor do repositório e use uma variável de ambiente.",
-            "effort": "rapido",
+            "how": (
+                "Troque a chave primeiro. Depois tire do código e do histórico; "
+                "só apagar o valor não resolve."
+            ),
+            "effort": "segredo_exposto",
         }
     return {
         "id": "secrets",
@@ -306,58 +313,56 @@ def check_secrets(root: Path, files: list[Path]) -> dict[str, Any]:
 
 
 def check_backup(root: Path, files: list[Path], signals: dict[str, Any]) -> dict[str, Any]:
+    live = "Backup não verificado ao vivo."
     declared = str(signals.get("backup") or "").strip().lower()
-    if declared == "documented":
-        return {
-            "id": "backup",
-            "status": "ok",
-            "title": "Backup",
-            "why": "O retrato informado indica que o backup está documentado. Nenhum serviço foi consultado.",
-            "how": "",
-            "effort": "",
-        }
     if declared == "missing":
         return {
             "id": "backup",
             "status": "falta",
             "title": "Backup",
-            "why": "O retrato informado indica que não há backup. Nenhum serviço foi consultado.",
+            "why": f"O retrato informado indica que não há backup. {live}",
             "how": "Documente e automatize uma cópia de segurança, fora de produção.",
             "effort": "maior",
         }
     mentions: list[Path] = []
-    for path in files:
-        name = path.name.lower()
-        if BACKUP_NAME_RE.search(name):
-            mentions.append(path)
-            continue
-        if path.suffix.lower() in {".md", ".sh", ".yml", ".yaml", ".txt"}:
-            text = read_text(path) or ""
-            if BACKUP_NAME_RE.search(text) and not looks_placeholder(text[:200]):
+    if declared != "documented":
+        for path in files:
+            name = path.name.lower()
+            if BACKUP_NAME_RE.search(name):
                 mentions.append(path)
-    if mentions:
+                continue
+            if path.suffix.lower() in {".md", ".sh", ".yml", ".yaml", ".txt"}:
+                body = read_text(path) or ""
+                if BACKUP_NAME_RE.search(body) and not looks_placeholder(body[:200]):
+                    mentions.append(path)
+    has_evidence = declared == "documented" or bool(mentions)
+    if has_evidence:
+        where = ""
+        if mentions:
+            where = f" em {rel(root, mentions[0])}"
         return {
             "id": "backup",
-            "status": "ok",
+            "status": "parcial",
             "title": "Backup",
             "why": (
-                f"Há menção a cópia de segurança em {rel(root, mentions[0])}. "
-                "Nenhum serviço foi consultado."
+                f"Há menção a cópia de segurança{where}, mas isso não basta para dar como certo. "
+                f"{live}"
             ),
-            "how": "",
-            "effort": "",
+            "how": "Confirme se a cópia de segurança realmente existe e onde ela fica.",
+            "effort": "maior",
         }
     return {
         "id": "backup",
         "status": "falta",
         "title": "Backup",
-        "why": "Não achei documentação ou script de cópia de segurança neste recorte. Nenhum serviço foi consultado.",
+        "why": f"Não achei documentação ou script de cópia de segurança neste recorte. {live}",
         "how": "Documente como a cópia de segurança é feita e onde ela fica.",
         "effort": "maior",
     }
 
 
 def check_environments(root: Path, files: list[Path]) -> dict[str, Any]:
+    live = "Ambientes não verificado ao vivo."
     env_files = [
         p
         for p in files
@@ -370,8 +375,6 @@ def check_environments(root: Path, files: list[Path]) -> dict[str, Any]:
     ]
     ignored = gitignore_ignores_env(root)
     committed_env = [p for p in env_files if p.name == ".env" or p.name.startswith(".env.")]
-    # If .env exists on disk and is not ignored, that's a risk
-    risky = [p for p in committed_env if not ignored or p.name == ".env" and not ignored]
     if committed_env and not ignored:
         return {
             "id": "environments",
@@ -379,7 +382,7 @@ def check_environments(root: Path, files: list[Path]) -> dict[str, Any]:
             "title": "Ambientes",
             "why": (
                 f"Há um arquivo de ambiente no recorte ({rel(root, committed_env[0])}) "
-                "sem indicação de que ele é ignorado. Produção não foi consultada."
+                f"sem indicação de que ele é ignorado. {live}"
             ),
             "how": "Tire o arquivo do repositório e ignore-o. Use um exemplo sem valores reais.",
             "effort": "rapido",
@@ -387,18 +390,24 @@ def check_environments(root: Path, files: list[Path]) -> dict[str, Any]:
     if examples and (ignored or not committed_env):
         return {
             "id": "environments",
-            "status": "ok",
+            "status": "parcial",
             "title": "Ambientes",
-            "why": "Há um exemplo de ambiente e o arquivo real não aparece desprotegido no recorte. Produção não foi consultada.",
-            "how": "",
-            "effort": "",
+            "why": (
+                "Há um exemplo de ambiente e o arquivo real não aparece desprotegido no recorte, "
+                f"mas um arquivo de configuração não basta para dar como certo. {live}"
+            ),
+            "how": "Confirme, fora deste diagnóstico, se o arquivo real fica fora do repositório.",
+            "effort": "rapido",
         }
     if ignored and not examples:
         return {
             "id": "environments",
             "status": "parcial",
             "title": "Ambientes",
-            "why": "O arquivo de ambiente é ignorado, mas não achei um exemplo sem valores reais. Produção não foi consultada.",
+            "why": (
+                "O arquivo de ambiente é ignorado, mas não achei um exemplo sem valores reais. "
+                f"{live}"
+            ),
             "how": "Inclua um arquivo de exemplo, só com nomes, sem valores reais.",
             "effort": "rapido",
         }
@@ -407,7 +416,10 @@ def check_environments(root: Path, files: list[Path]) -> dict[str, Any]:
             "id": "environments",
             "status": "parcial",
             "title": "Ambientes",
-            "why": "Há um exemplo de ambiente, mas não achei regra para ignorar o arquivo real. Produção não foi consultada.",
+            "why": (
+                "Há um exemplo de ambiente, mas não achei regra para ignorar o arquivo real. "
+                f"{live}"
+            ),
             "how": "Ignore o arquivo de ambiente real no repositório.",
             "effort": "rapido",
         }
@@ -415,7 +427,10 @@ def check_environments(root: Path, files: list[Path]) -> dict[str, Any]:
         "id": "environments",
         "status": "parcial",
         "title": "Ambientes",
-        "why": "Não achei exemplo de ambiente nem regra para ignorar segredos de ambiente. Produção não foi consultada.",
+        "why": (
+            "Não achei exemplo de ambiente nem regra para ignorar segredos de ambiente. "
+            f"{live}"
+        ),
         "how": "Ignore o arquivo de ambiente real e deixe um exemplo sem valores reais.",
         "effort": "rapido",
     }
@@ -448,15 +463,17 @@ def build_plan(items: list[dict[str, Any]], signals: dict[str, Any]) -> list[dic
             "effort": item.get("effort") or "maior",
             "waiting": None,
         }
+        if item["id"] == "secrets":
+            entry["effort"] = "segredo_exposto"
         if waiting:
-            entry["effort"] = "perto_do_fim"
+            entry["effort"] = "segredo_exposto" if item["id"] == "secrets" else "perto_do_fim"
             entry["waiting"] = {
                 "id": str(waiting.get("id") or ""),
                 "url": str(waiting.get("url") or "") or None,
             }
         candidates.append(entry)
 
-    rank = {"perto_do_fim": 0, "rapido": 1, "maior": 2}
+    rank = {"segredo_exposto": 0, "perto_do_fim": 1, "rapido": 2, "maior": 3}
     candidates.sort(key=lambda e: (rank.get(e["effort"], 9), e["id"]))
     for index, entry in enumerate(candidates, start=1):
         entry["priority"] = index
@@ -468,38 +485,62 @@ def score_of(items: list[dict[str, Any]]) -> int:
     return int(round(100 * total / (2 * len(items)))) if items else 0
 
 
+INDICATION = "indicação, não um selo"
+LIVE_PHRASE = "não verificado ao vivo"
+
+
+def item_scores_phrase(items: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    for index, item in enumerate(items):
+        name = item["title"] if index == 0 else item["title"].lower()
+        parts.append(f"{name} {item['points']} de {item['points_max']}")
+    return ", ".join(parts)
+
+
+def only_unverified_live(items: list[dict[str, Any]], plan: list[dict[str, Any]]) -> bool:
+    leftover = [entry for entry in plan if entry["id"] not in {"backup", "environments"}]
+    if leftover:
+        return False
+    for item in items:
+        if item["id"] in {"backup", "environments"} and item["status"] == "falta":
+            return False
+    return True
+
+
 def format_text(
     score: int,
     items: list[dict[str, Any]],
     plan: list[dict[str, Any]],
 ) -> str:
-    if not plan:
+    head = (
+        f"A nota deste diagnóstico é {score} de 100 ({INDICATION}). "
+        f"{item_scores_phrase(items)}. "
+        f"Backup e ambientes: {LIVE_PHRASE}."
+    )
+    secrets = next((item for item in items if item["id"] == "secrets" and item["status"] != "ok"), None)
+    if secrets:
         return (
-            f"A nota deste diagnóstico é {score} de 100: "
-            "testes, dependências, segredos, backup e ambientes estão em ordem. "
-            "Pode repetir este diagnóstico na próxima rotina."
+            f"{head} "
+            f"{secrets['why']} "
+            "Peça a ela que troque a chave primeiro e depois tire do código e do histórico; "
+            "só apagar não resolve."
         )
-    first = plan[0]
-    if first.get("waiting"):
+    first = plan[0] if plan else None
+    if first and first.get("waiting") and first["id"] != "secrets":
         ident = first["waiting"].get("id") or "o pedido"
         url = first["waiting"].get("url") or ""
         link = f" {url}" if url else ""
         return (
-            f"A nota deste diagnóstico é {score} de 100. "
+            f"{head} "
             f"Há um pedido de mudança já pronto ({ident}), esperando a autorização da pessoa. "
             f"Revise o pedido de mudança e dê o GO se concordar:{link}"
         ).strip()
-    if any(i["id"] == "secrets" and i["status"] != "ok" for i in items):
+    if plan and not only_unverified_live(items, plan):
         return (
-            f"A nota deste diagnóstico é {score} de 100. "
-            "Há um valor que parece segredo no recorte; o relatório não mostra esse valor. "
-            "Peça o ok dela para anotar no Backlog o cuidado com esse segredo; essa decisão é só dela."
+            f"{head} "
+            "Peça o ok dela para anotar no Backlog o que ela escolher; essa decisão é só dela."
         )
-    return (
-        f"A nota deste diagnóstico é {score} de 100. "
-        "O checklist explica cada item, e o plano começa pelo que está mais perto de terminar. "
-        "Peça o ok dela para anotar no Backlog o que ela escolher; essa decisão é só dela."
-    )
+    return f"{head} Pode repetir este diagnóstico na próxima rotina."
 
 
 def diagnose(root: Path, signals: dict[str, Any]) -> dict[str, Any]:
@@ -511,6 +552,9 @@ def diagnose(root: Path, signals: dict[str, Any]) -> dict[str, Any]:
         check_backup(root, files, signals),
         check_environments(root, files),
     ]
+    for item in items:
+        item["points"] = POINTS[item["status"]]
+        item["points_max"] = 2
     score = score_of(items)
     plan = build_plan(items, signals)
     return {
@@ -578,6 +622,8 @@ def main(argv: list[str] | None = None) -> int:
                             "title": i["title"],
                             "why": i["why"],
                             "how": i["how"],
+                            "points": i["points"],
+                            "points_max": i["points_max"],
                         }
                         for i in result["items"]
                     ],
@@ -588,11 +634,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     else:
-        print(f"Nota: {result['score']} de 100")
+        print(f"Nota: {result['score']} de 100 ({INDICATION})")
         for item in result["items"]:
-            print(f"- {item['title']}: {item['status']}. {item['why']}")
+            print(
+                f"- {item['title']}: {item['status']}, "
+                f"{item['points']} de {item['points_max']}. {item['why']}"
+            )
         if result["plan"]:
-            print("Plano (o mais perto do fim vem primeiro):")
+            print("Plano (segredo exposto primeiro; depois, o mais perto do fim):")
             for entry in result["plan"]:
                 print(f"- {entry['priority']}. {entry['title']}: {entry['how'] or entry['why']}")
         print(result["text"])

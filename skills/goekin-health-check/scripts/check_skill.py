@@ -123,6 +123,16 @@ def check() -> list[str]:
         errors.append("O SKILL.md precisa dizer que nunca sugere o merge.")
     if "mais perto do fim" not in plain and "mais perto de terminar" not in plain:
         errors.append("O SKILL.md precisa da regra de terminar primeiro o que está mais perto do fim.")
+    if "indicação, não um selo" not in plain:
+        errors.append("O SKILL.md precisa dizer que a nota é uma indicação, não um selo.")
+    if "não verificado ao vivo" not in plain:
+        errors.append("O SKILL.md precisa exigir a frase não verificado ao vivo em backup e ambientes.")
+    if "segredo exposto" not in plain:
+        errors.append("O SKILL.md precisa pôr o segredo exposto em primeiro lugar no plano.")
+    if "troque a chave" not in plain.lower() or "só apagar não resolve" not in plain:
+        errors.append("O SKILL.md precisa indicar trocar a chave primeiro; só apagar não resolve.")
+    if "não instala" not in plain:
+        errors.append("O SKILL.md precisa dizer que a skill não instala rotina.")
     if "goekin-health-check" not in readme:
         errors.append("O README precisa listar a goekin-health-check no índice.")
 
