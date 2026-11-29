@@ -1,0 +1,45 @@
+{
+  "checks": {
+    "secrets": {
+      "enabled": true,
+      "severity": "block",
+      "description": "Bloqueia se a mudança introduz um segredo (chave, token ou senha) no código."
+    },
+    "tests": {
+      "enabled": true,
+      "severity": "block",
+      "description": "Bloqueia se a mudança altera código e não traz nenhum teste.",
+      "code_extensions": [
+        ".py",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".go",
+        ".rs",
+        ".rb",
+        ".java",
+        ".kt",
+        ".swift",
+        ".cs"
+      ],
+      "test_path_parts": [
+        "test",
+        "tests",
+        "__tests__",
+        "spec",
+        "specs"
+      ],
+      "test_filename_regex": "(^test_|_test\\.|\\.test\\.|\\.spec\\.)"
+    },
+    "large_change": {
+      "enabled": true,
+      "severity": "block",
+      "description": "Bloqueia mudança grande que ainda não teve revisão de outra pessoa.",
+      "max_lines": 400,
+      "max_files": 15,
+      "require_review": true,
+      "ignore_path_regex": "(^|/)(package-lock\\.json|pnpm-lock\\.yaml|yarn\\.lock|go\\.sum|poetry\\.lock|Cargo\\.lock)$"
+    }
+  }
+}
