@@ -23,7 +23,8 @@ from common import (
     ALL_PATHS, BAD_INSTRUCTIONS, BAD_LOCAL, BAD_MERGE, CHECK_SKILL, CNPJ_OK, CPF_OK, CRITICAL_FILES, FALA_CASES,
     FALAS_MD, GOOD_INSTRUCTIONS, GUARDS, HIGH_FILES, ISSUE_URL, LOADER, MODULE, NOISE_FILES, README, REPO_ROOT,
     SCRIPT, SECRETS, SKILL_DIR, SKILL_MD, SKILL_README, check_skill, cleanup_scratch, fallback_script, make_project,
-    make_skills_root, run_security, run_spec, scratch, sec, snapshot, spec, use_guard, write_project, write_stubs,
+    diagnose_text, make_skills_root, run_security, run_spec, scratch, sec, snapshot, spec, use_guard, write_project,
+    write_stubs,
 )
 
 S = "SYNTHETIC"
@@ -603,6 +604,106 @@ class ParecerDoQATest(unittest.TestCase):
                                  ["secrets"])
                 if label == "módulo":  # o fallback acusa mais (qualquer *_KEY=valor)
                     self.assertEqual(findings_of({".env": "NEXT_PUBLIC_SUPABASE_ANON_KEY=" + S + "anon\n"}), [])
+
+
+
+class CincoPadroesCriticosTest(unittest.TestCase):
+    """Resposta do PM ao parecer do QA: um teste por padrão crítico, positivo e negativo, nos dois modos."""
+
+    def _critical(self, keys: tuple[str, ...], kind: str | None = None) -> None:
+        for key in keys:
+            for label, guard in GUARDS:
+                with self.subTest(padrao=key, guarda=label), use_guard(guard):
+                    found = findings_of(CRITICAL_FILES[key])
+                    self.assertEqual([f["severity"] for f in found], ["critica"], found)
+                    if kind:
+                        self.assertEqual(found[0]["kind"], kind)
+                    result, text = diagnose_text(spec(extra=CRITICAL_FILES[key]))
+                    self.assertEqual(result["situation"], "critical")
+                    self.assertTrue(text.endswith(CREATE_TEXT), text)
+                    self.assertNotIn(GO_TEXT, text)
+
+    def _safe(self, files: dict[str, str]) -> None:
+        for label, guard in GUARDS:
+            with self.subTest(guarda=label), use_guard(guard):
+                for name, body in files.items():
+                    with self.subTest(arquivo=name):
+                        self.assertEqual(findings_of({name: body}), [])
+
+    def test_1_sql_montado_com_entrada(self) -> None:
+        self._critical(("sql_fstring", "sql_template", "sql_concat", "sql_format", "sql_percent"), "sql")
+        self._safe({
+            "src/q1.py": 'cur.execute("SELECT * FROM t WHERE id = %s", (uid,))\n',
+            "src/q2.js": 'const q = "SELECT * FROM t " + "WHERE id = $1";\n',
+            "src/q3.js": 'db.query("SELECT * FROM t WHERE id = $1", [uid])\n',
+            "src/q4.py": 'cur.execute(f"SELECT * FROM t")\n',
+        })
+
+    def test_2_tabela_sem_rls(self) -> None:
+        self._critical(("rls", "rls_two_tables"), "rls")
+        self._safe({"supabase/migrations/030_ok.sql":
+                    "create table a (id int);\nalter table a enable row level security;\ncreate temp table b (id int);\n"})
+
+    def test_3_chave_secreta_no_cliente_ou_em_variavel_publica(self) -> None:
+        for label, guard in GUARDS:
+            with self.subTest(guarda=label), use_guard(guard):
+                for name, line in ((".env", "NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY=" + S + "v"),
+                                   (".env", "VITE_STRIPE_SECRET_KEY=" + S + "v"),
+                                   (".env", "EXPO_PUBLIC_API_SECRET=" + S + "v"),
+                                   ("src/components/A.tsx", "createClient(u, SERVICE_ROLE)")):
+                    with self.subTest(linha=line):
+                        found = findings_of({name: line + "\n"})
+                        self.assertEqual([(f["kind"], f["severity"]) for f in found], [("secrets", "critica")])
+                        self.assertNotIn(S + "v", json.dumps(found, ensure_ascii=False))
+                        result, text = diagnose_text(spec(extra={name: line + "\n"}))
+                        self.assertEqual(result["situation"], "secret")
+                        self.assertTrue(text.endswith(ROTATE_TEXT), text)
+                self.assertEqual(findings_of({"src/server/admin.ts": "createClient(u, SERVICE_ROLE)\n"}), [])
+                if label == "módulo":  # o fallback acusa mais (qualquer *_KEY=valor)
+                    self.assertEqual(findings_of({".env": "NEXT_PUBLIC_SUPABASE_ANON_KEY=" + S + "anon\n"}), [])
+
+    def test_4_rota_que_altera_dados_sem_autenticacao(self) -> None:
+        self._critical(("unauth_next", "unauth_put", "unauth_patch", "unauth_delete", "unauth_express",
+                        "unauth_router", "unauth_method", "unauth_outbound_bearer"), "unauth_route")
+        self._safe({
+            "src/app/api/conta/route.ts": "export async function POST(req) {\n  await requireAuth(req)\n  salvar(req)\n}\n",
+            "src/app/api/login/route.ts": "export async function POST(req) {\n  entrar(req)\n}\n",
+            "src/app/api/webhook/route.ts": "export async function POST(req) {\n  receber(req)\n}\n",
+            "src/app/api/lista/route.ts": "export async function GET(req) {\n  listar(req)\n}\n",
+            "src/server/auth.js": 'app.post("/itens", requireAuth, (req, res) => {\n  salvar(req.body)\n})\n',
+        })
+
+    def test_5_cors_aberto_com_credenciais(self) -> None:
+        self._critical(("cors_obj", "cors_flask", "cors_header"), "cors")
+        self._safe({
+            "src/server/aberto.js": "app.use(cors({ origin: '*' }))\n",
+            "src/server/restrito.js": "app.use(cors({ origin: 'https://app.exemplo.com.br', credentials: true }))\n",
+            "src/server/so_origem.js": 'res.setHeader("Access-Control-Allow-Origin", "*");\n',
+        })
+
+
+class ResultadoAusenteTest(unittest.TestCase):
+    """Sem nada lido no recorte, a fala espera (wait, has_pr=False), sem o GO e sem inventar selo."""
+
+    def test_recorte_vazio_espera_nos_dois_modos(self) -> None:
+        for script in (SCRIPT, fallback_script()):
+            with self.subTest(script=str(script)):
+                root = scratch() / "vazio"
+                root.mkdir()
+                result = run_security("--json", project=root, script=script)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                data = json.loads(result.stdout)
+                self.assertEqual((data["situation"], data["final_action_id"]), ("clean", "wait"))
+                self.assertEqual(sec.speech_rule("clean"), sec.Speech(sec.A.WAIT, False, False))
+                self.assertTrue(data["text"].endswith(WAIT_TEXT))
+                self.assertNotIn(GO_TEXT, data["text"])
+                self.assertNotIn("ok", {item["status"] for item in data["items"]})
+
+    def test_arquivos_dos_sinais_ausentes_tambem_espera(self) -> None:
+        root, _ = make_project(spec())
+        result = run_security("--json", project=root, signals={"files": ["nao/existe.py"]})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["final_action_id"], "wait")
 
 
 class FalasTest(unittest.TestCase):
