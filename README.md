@@ -50,6 +50,7 @@ Este README é o índice do repositório. Cada skill tem uma linha, com o que el
 | [goekin-handoff](skills/goekin-handoff/SKILL.md) | Passa o trabalho entre agentes, ou entre agente e humano, com o contexto registrado na issue. | em desenvolvimento | [GOE-284](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-284) |
 | [goekin-review-pr](skills/goekin-review-pr/SKILL.md) | Revisa o PR contra a issue e os critérios de aceite. | em desenvolvimento | [GOE-285](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-285) |
 | [goekin-qa](skills/goekin-qa/SKILL.md) | Testa a entrega e registra o veredito na issue. | em desenvolvimento | [GOE-286](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-286) |
+| [`goekin-merge-coach`](skills/goekin-merge-coach/SKILL.md) | Soma os pareceres da revisão, do teste e da checagem automática e diz se a mudança está pronta para o GO, ou o que falta. | em desenvolvimento | [GOE-428](https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-428) |
 
 ### Entrega e acompanhamento
 
