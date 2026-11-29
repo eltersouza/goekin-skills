@@ -14,7 +14,7 @@ A GOE-10 está em andamento, mas espera a GOE-9. Fale com quem pode liberar essa
 
 ## Pedir autorização para entrar no projeto
 
-A revisão da GOE-10 já está pronta. Peça a autorização para ela entrar no projeto: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+A revisão da GOE-10 já está pronta e espera a sua autorização para entrar no projeto. Revise o pedido de mudança e dê o GO se concordar: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
 
 ## Começar o item a fazer
 
@@ -26,7 +26,7 @@ Não há outro item a fazer agora, e a GOE-10 está em revisão. Acompanhe essa 
 
 ## Pedir para mover do Backlog
 
-O período atual não tem item a fazer. A GOE-10 é a de maior prioridade no Backlog. Peça para movê-la para a fazer, se for a próxima: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
+O período atual não tem item a fazer. A GOE-10 é a de maior prioridade no Backlog. Peça o ok dela para mover essa issue para a fazer; mover para a fazer é decisão dela: https://goekin-stg.eas-lab.com.br/goekin/issue/GOE-10
 
 ## Nada no board
 

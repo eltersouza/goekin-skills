@@ -203,7 +203,7 @@ class AdviseTest(unittest.TestCase):
         self.assertIn(ISSUE_URL.format(id="GOE-10"), data["text"])
         text_ok(data["text"])
 
-    def test_destravar_em_andamento_vence_fila_e_autorizacao(self) -> None:
+    def test_autorizacao_vence_andamento_travado_e_fila(self) -> None:
         result = run_advise(
             "--json",
             board={
@@ -221,6 +221,28 @@ class AdviseTest(unittest.TestCase):
                         review=True,
                         waiting="authorization",
                     ),
+                ],
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["action"], "ask_authorization")
+        self.assertEqual(data["issue"], "GOE-12")
+        self.assertIn("dê o GO se concordar", data["text"])
+        self.assertNotRegex(data["text"].lower(), r"\bmerge\b")
+
+    def test_destravar_em_andamento_vence_fila_sem_autorizacao(self) -> None:
+        result = run_advise(
+            "--json",
+            board={
+                "cycle": "Cycle 2",
+                "issues": [
+                    issue(
+                        "GOE-10",
+                        status_type="started",
+                        blocked_by=["GOE-9"],
+                    ),
+                    issue("GOE-11", status_type="unstarted", priority="urgent"),
                 ],
             },
         )
@@ -251,12 +273,12 @@ class AdviseTest(unittest.TestCase):
         data = json.loads(result.stdout)
         self.assertEqual(data["action"], "ask_authorization")
         self.assertEqual(data["issue"], "GOE-10")
-        self.assertIn("Peça a autorização", data["text"])
-        self.assertIn("entrar no projeto", data["text"])
+        self.assertIn("Revise o pedido de mudança", data["text"])
+        self.assertIn("dê o GO se concordar", data["text"])
         self.assertNotRegex(data["text"].lower(), r"\bmerge\b")
         text_ok(data["text"])
 
-    def test_em_andamento_vence_pedido_de_autorizacao(self) -> None:
+    def test_pedido_de_autorizacao_vence_em_andamento(self) -> None:
         result = run_advise(
             "--json",
             board={
@@ -274,8 +296,11 @@ class AdviseTest(unittest.TestCase):
             },
         )
         data = json.loads(result.stdout)
-        self.assertEqual(data["action"], "continue")
-        self.assertEqual(data["issue"], "GOE-10")
+        self.assertEqual(data["action"], "ask_authorization")
+        self.assertEqual(data["issue"], "GOE-12")
+        self.assertIn("dê o GO se concordar", data["text"])
+        self.assertNotRegex(data["text"].lower(), r"\bmerge\b")
+        self.assertNotRegex(data["text"].lower(), r"fa[cç]a o merge")
 
     def test_comecar_o_de_maior_prioridade_na_fila(self) -> None:
         result = run_advise(
@@ -382,7 +407,8 @@ class AdviseTest(unittest.TestCase):
         data = json.loads(result.stdout)
         self.assertEqual(data["action"], "ask_to_move")
         self.assertEqual(data["issue"], "GOE-10")
-        self.assertIn("Peça para movê-la para a fazer", data["text"])
+        self.assertIn("Peça o ok dela", data["text"])
+        self.assertIn("mover para a fazer é decisão dela", data["text"])
         self.assertNotRegex(data["text"], r"(?i)^mova ")
         self.assertNotRegex(data["text"], r"(?i)mova a issue")
         self.assertNotIn("save_issue", data["text"])

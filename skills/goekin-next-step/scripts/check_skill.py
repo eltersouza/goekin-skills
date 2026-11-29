@@ -61,6 +61,7 @@ NEXT_STARTS = (
     "Continue ",
     "Fale ",
     "Peça ",
+    "Revise ",
     "Comece ",
     "Acompanhe ",
     "Se precisar de uma issue nova, peça o ok",

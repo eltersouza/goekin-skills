@@ -24,15 +24,15 @@ Não use para limpar o Backlog, planejar o período, diagnosticar o ritmo do tim
 
 ## A ordem da escolha
 
-Uma ação, nunca uma lista. A ordem abaixo é fixa — o script aplica exatamente isto:
+Uma ação, nunca uma lista. A regra é terminar primeiro o que está mais perto do fim. A ordem abaixo é fixa — o script aplica exatamente isto:
 
-1. **Continuar** o que já está em andamento e não está travado (se houver mais de um, o de maior prioridade).
-2. **Destravar** o que já está em andamento, mas espera outra issue.
-3. **Pedir autorização** para entrar no projeto, quando a revisão já está pronta. Não entre no projeto por conta própria.
+1. **Pedir o GO** quando a revisão já está pronta e a mudança espera autorização para entrar no projeto. A ação é da pessoa (por exemplo, revisar o pedido e dar o GO se concordar). Não entre no projeto por conta própria e não sugira o merge.
+2. **Continuar** o que já está em andamento e não está travado (se houver mais de um, o de maior prioridade).
+3. **Destravar** o que já está em andamento, mas espera outra issue.
 4. **Começar** o item a fazer de maior prioridade no período atual (ou, se o time não usa período, o de maior prioridade na fila).
 5. **Destravar** um item a fazer que esteja travado, se não houver outro a começar.
 6. **Acompanhar a revisão**, se só houver item em revisão e nada a fazer.
-7. **Pedir para mover** do Backlog para a fazer, indicando a de maior prioridade. Esta skill **não move sozinha**.
+7. **Pedir para mover** do Backlog para a fazer, indicando a de maior prioridade. Peça o ok da pessoa e diga com todas as letras que mover para a fazer é decisão dela. Esta skill **não move sozinha**.
 8. **Nada no board:** diga isso. Se precisar de issue nova, peça o ok e crie só em Backlog, sem período de trabalho.
 
 Prioridade: urgente, alta, média, baixa, nenhuma. Empate: o identificador da issue, em ordem. Issues concluídas ou canceladas ficam de fora. Item travado não entra como "começar".

@@ -159,6 +159,14 @@ def decide(board: dict[str, Any]) -> dict[str, Any]:
     ]
     other_review = [i for i in buckets["review"] if i not in ready]
 
+    chosen = pick(ready)
+    if chosen:
+        return build(
+            "ask_authorization",
+            chosen,
+            "a revisão já está pronta e espera a sua autorização",
+        )
+
     chosen = pick(unblocked_progress)
     if chosen:
         return build("continue", chosen, "ela já está em andamento")
@@ -170,14 +178,6 @@ def decide(board: dict[str, Any]) -> dict[str, Any]:
             "unblock",
             chosen,
             f"ela está em andamento, mas espera a {other}",
-        )
-
-    chosen = pick(ready)
-    if chosen:
-        return build(
-            "ask_authorization",
-            chosen,
-            "a revisão já está pronta",
         )
 
     chosen = pick(todos)
@@ -254,7 +254,7 @@ def format_text(
     if action == "ask_authorization":
         return (
             f"A revisão da {label} já está pronta. Motivo: {reason}. "
-            f"Peça a autorização para ela entrar no projeto:{link}"
+            f"Revise o pedido de mudança e dê o GO se concordar:{link}"
         ).strip()
     if action == "start":
         return (
@@ -269,7 +269,7 @@ def format_text(
     if action == "ask_to_move":
         return (
             f"O período atual não tem item a fazer. Motivo: {reason}. "
-            f"Peça para movê-la para a fazer, se for a próxima:{link}"
+            f"Peça o ok dela para mover essa issue para a fazer; mover para a fazer é decisão dela:{link}"
         ).strip()
     return (
         "Não há item no board para indicar agora. "
