@@ -2,7 +2,8 @@
 """Parecer binário (pode / ainda não) a partir dos três resultados.
 
 Só lê as entradas e escreve no stdout. Não grava arquivo, não chama git
-nem gh, e não entra no projeto por conta própria.
+nem gh. A fala passa pela guarda do contrato gss-guard/1: com "Pode", a
+última frase é "revise e dê o GO"; com "Ainda não", é a correção.
 """
 
 from __future__ import annotations
@@ -30,18 +31,12 @@ GR_BLOCK = "bloqueado"
 GR_PEND = "pendente"
 GR_VALUES = (GR_OK, GR_BLOCK, GR_PEND)
 
-SECRET_RE = re.compile(
-    r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}"
-    r"|github_pat_[A-Za-z0-9_]{20,}"
-    r"|sk_(?:test|live)_[A-Za-z0-9]{10,}"
-    r"|rk_(?:test|live)_[A-Za-z0-9]{10,}"
-    r"|gk_[A-Za-z0-9]{10,}"
-    r"|whsec_[A-Za-z0-9_]{8,}"
-    r"|sb_(?:secret|publishable)_[A-Za-z0-9]{8,}"
-    r"|AKIA[0-9A-Z]{16}"
-    r"|(?:senha|password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+",
-    re.IGNORECASE,
-)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gss_guard_loader import get_guard  # noqa: E402  (contrato gss-guard/1, com fallback)
+
+GUARD = get_guard()
+GO_CLOSING = "Revise e dê o GO, se concordar."
+MAX_CITED = 200
 
 
 def fail(message: str, code: int = 1) -> None:
@@ -50,7 +45,24 @@ def fail(message: str, code: int = 1) -> None:
 
 
 def redact(text: str) -> str:
-    return SECRET_RE.sub("[redigido]", text)
+    """Redação de segredos pelo contrato gss-guard/1 (ou pelo fallback, que redige mais)."""
+    return GUARD.module.redact(text)
+
+
+def cite(text: str) -> str:
+    """Texto vindo de fora (motivo da checagem, notas do teste) pronto para entrar na fala.
+
+    Uma linha só, sem segredo, curto, e nunca uma sugestão de juntar a mudança ao
+    projeto: se sugerir, não é citado.
+    """
+    one_line = " ".join(redact(str(text or "")).split())
+    if len(one_line) > MAX_CITED:
+        one_line = one_line[: MAX_CITED - 1].rstrip() + "…"
+    if not re.sub(r"\[REDACTED:[a-z_]+\]", "", one_line).strip(" .,;:"):
+        return ""
+    if GUARD.module.find_merge_suggestions(one_line):
+        return ""
+    return one_line.rstrip(".")
 
 
 def load_guardrails(path: Path | None, status: str | None) -> tuple[str, str]:
@@ -86,9 +98,7 @@ def load_guardrails(path: Path | None, status: str | None) -> tuple[str, str]:
         why = ""
         findings = data.get("findings") or []
         if isinstance(findings, list) and findings and isinstance(findings[0], dict):
-            why = redact(str(findings[0].get("why") or "").strip())
-            if why == "[redigido]" or not why.replace("[redigido]", "").strip():
-                why = ""
+            why = cite(findings[0].get("why") or "")
         return GR_BLOCK, why
     return GR_OK, ""
 
@@ -102,12 +112,12 @@ def join_pt(parts: list[str]) -> str:
 
 
 def decide(
-    review: str, qa: str, gr_status: str, gr_why: str
+    review: str, qa: str, gr_status: str, gr_why: str, qa_notes: str = ""
 ) -> tuple[str, str, str]:
     if gr_status == GR_BLOCK:
         reason = "a checagem automática encontrou um risco"
         if gr_why:
-            reason = f"a checagem automática encontrou um risco ({gr_why.rstrip('.')})"
+            reason = f"a checagem automática encontrou um risco ({gr_why})"
         action = (
             "Peça para corrigir o que a checagem apontou e repetir a verificação."
         )
@@ -140,11 +150,9 @@ def decide(
     reason = "a revisão, o teste e a checagem automática estão de acordo"
     if qa == QA_OK_RES:
         reason += ", com observações que não bloqueiam"
-    return (
-        "pode",
-        reason,
-        "A entrada no projeto só acontece com a sua autorização.",
-    )
+        if qa_notes:
+            reason += f" (notas do teste: {qa_notes})"
+    return ("pode", reason, GO_CLOSING)
 
 
 def format_text(verdict: str, reason: str, action: str) -> str:
@@ -155,7 +163,7 @@ def format_text(verdict: str, reason: str, action: str) -> str:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Junta os três pareceres e diz se a mudança pode entrar no projeto."
+            "Junta os três pareceres e diz se a mudança está pronta para o GO."
         )
     )
     parser.add_argument(
@@ -180,6 +188,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="ok, bloqueado ou pendente, quando não houver arquivo",
     )
     parser.add_argument(
+        "--qa-notes",
+        default="",
+        help="as observações do teste aprovado com ressalvas, para citar no parecer",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         dest="as_json",
@@ -201,8 +214,14 @@ def main(argv: list[str] | None = None) -> int:
             "Use aprovado, aprovado_com_ressalvas, reprovado ou pendente."
         )
     gr_status, gr_why = load_guardrails(args.guardrails, args.guardrails_status)
-    verdict, reason, action = decide(args.review, args.qa, gr_status, gr_why)
+    notes = cite(args.qa_notes) if args.qa == QA_OK_RES else ""
+    verdict, reason, action = decide(args.review, args.qa, gr_status, gr_why, notes)
     text = format_text(verdict, reason, action)
+    GUARD.warn_once()
+    problems = GUARD.module.check_speech(text, has_pr=True, blocked=verdict != "pode")
+    if problems or GUARD.module.has_secret(text, skip_placeholders=False):
+        codes = ", ".join(sorted({p.code for p in problems})) or "segredo"
+        fail(f"O parecer quebrou a guarda ({codes}) e não foi impresso.")
     if args.as_json:
         print(
             json.dumps(
